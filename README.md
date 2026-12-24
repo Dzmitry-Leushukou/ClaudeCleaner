@@ -68,6 +68,8 @@ There is no trash. A deleted chat is gone.
 
 Along with the chat it removes the chat's folder with subagents and tool output, `file-history/<id>` and `session-env/<id>`. After that you can't rewind files to a state from that chat. The `memory` folder stays. A chat that is open in Claude Code (the dot in the list) can't be deleted.
 
+`D` in the project list deletes the whole project: all its chats and Claude's `memory` of it. Your code is not touched. If one of the chats is open, nothing is deleted.
+
 Claude Code also writes your prompts to a shared file, `~/.claude/history.jsonl`. Only `--history` removes them, and Claude Code has to be closed for that. Use it right away: once the chat is deleted, the program can't find it by id.
 
 ## Cost

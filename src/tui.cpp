@@ -326,6 +326,7 @@ private:
                      [&](size_t i) { return projects_[i].size; });
 
             setHints({{"Enter", tr("открыть", "open")},
+                      {"D", tr("удалить проект", "delete project")},
                       {"S", tr("сортировка: ", "sort: ") + sortName()},
                       {"R", tr("обновить", "reload")},
                       {"O", tr("настройки", "settings")},
@@ -374,6 +375,12 @@ private:
             if (code == 'S') {
                 nextSort();
                 cur = {};
+            }
+            if ((code == 'D' || code == key::Delete) && !view.empty()) {
+                const size_t index = view[cur.pos];
+                if (deleteProjectAsked(projects_[index]))
+                    projects_.erase(projects_.begin() + static_cast<std::ptrdiff_t>(index));
+                continue;
             }
             if ((code == key::Enter || code == key::Right) && !view.empty()) {
                 const size_t index = view[cur.pos];
@@ -615,7 +622,12 @@ private:
     }
 
     void deleteChats(Project& p, const std::set<std::string>& ids) {
-        if (!confirm(p, ids)) {
+        std::vector<const Session*> chats;
+        for (const auto& c : p.chats)
+            if (ids.contains(c.id)) chats.push_back(&c);
+        if (!confirm(tr("Удалить безвозвратно, чатов: ", "Delete permanently, chats: ")
+                         + std::to_string(chats.size()) + "?",
+                     {}, chats)) {
             status_ = tr("Отменено", "Cancelled");
             return;
         }
@@ -642,28 +654,61 @@ private:
                      + error + ")";
     }
 
-    bool confirm(const Project& p, const std::set<std::string>& ids) {
+    bool deleteProjectAsked(const Project& p) {
+        std::vector<Row> notes;
+        notes.push_back({{{"  " + std::string(tr("Чатов: ", "Chats: "))
+                           + std::to_string(p.chats.size()) + ", " + formatSize(p.size)}}});
+        if (const size_t memory = memoryFileCount(p.folder))
+            notes.push_back({{{std::string(tr("  Память Claude о проекте тоже удалится, файлов: ",
+                                              "  Claude's memory of the project goes too, files: "))
+                                   + std::to_string(memory),
+                               kAccent}}});
+        notes.push_back({{{tr("  Папка с кодом останется, удаляется только история Claude",
+                              "  Your code folder stays, only the Claude history is deleted"),
+                           kDim}}});
+        notes.push_back({});
+        std::vector<const Session*> chats;
+        for (const auto& c : p.chats) chats.push_back(&c);
+        if (!confirm(tr("Удалить безвозвратно проект ", "Delete permanently the project ")
+                         + oneLine(p.name, 300) + "?",
+                     notes, chats)) {
+            status_ = tr("Отменено", "Cancelled");
+            return false;
+        }
+        drawBusy(tr("Удаление", "Deleting"), tr("Удаляю...", "Deleting..."));
+        try {
+            deleteProject(claude_, p.folder);
+            status_ = tr("Проект удалён", "Project deleted");
+            return true;
+        } catch (const std::exception& e) {
+            const std::string error = e.what();
+            load();
+            status_ = tr("Проект не удалён: ", "Project not deleted: ") + error;
+            return false;
+        }
+    }
+
+    bool confirm(const std::string& title, const std::vector<Row>& notes,
+                 const std::vector<const Session*>& chats) {
         con_.dropPendingKeys();
         while (true) {
             setHints({{"Enter", tr("удалить", "delete")},
                       {tr("любая другая клавиша", "any other key"), tr("отмена", "cancel")}});
             Frame f;
             f.back = kDanger;
-            f.title = tr("Удалить безвозвратно, чатов: ", "Delete permanently, chats: ")
-                    + std::to_string(ids.size()) + "?";
-            size_t shown = 0;
-            for (const auto& c : p.chats) {
-                if (!ids.contains(c.id)) continue;
-                if (f.body.size() + 1 >= pageSize() && ids.size() > shown + 1) {
+            f.title = title;
+            f.body = notes;
+            for (size_t i = 0; i < chats.size(); ++i) {
+                if (f.body.size() + 1 >= pageSize() && chats.size() > i + 1) {
                     f.body.push_back({{{tr("  ... и ещё ", "  ... and more: ")
-                                            + std::to_string(ids.size() - shown),
+                                            + std::to_string(chats.size() - i),
                                         kDim}}});
                     break;
                 }
+                const Session& c = *chats[i];
                 f.body.push_back({{{"  " + formatTime(c.time), kDim},
                                    {padLeft(formatSize(c.size), 11), kDim},
                                    {"   " + titleText(c)}}});
-                ++shown;
             }
             draw(f);
             const int code = con_.readKey().code;

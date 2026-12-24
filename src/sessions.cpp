@@ -269,16 +269,49 @@ std::vector<fs::path> sessionPaths(const fs::path& claude, const fs::path& jsonl
     return paths;
 }
 
+static void removeAll(const fs::path& path) {
+    std::error_code ec;
+    fs::remove_all(path, ec);
+    if (ec)
+        throw std::runtime_error(tr("ошибка удаления, код ", "delete error, code ")
+                                 + std::to_string(ec.value()));
+}
+
 void deleteSession(const fs::path& claude, const fs::path& jsonl) {
     const auto paths = sessionPaths(claude, jsonl);
     if (activeSessions(claude).contains(jsonl.stem().string()))
         throw std::runtime_error(tr("чат сейчас открыт", "the chat is open now"));
-    for (const auto& p : paths) {
-        std::error_code ec;
-        fs::remove_all(p, ec);
-        if (ec) throw std::runtime_error(tr("ошибка удаления, код ", "delete error, code ")
-                                         + std::to_string(ec.value()));
+    for (const auto& p : paths) removeAll(p);
+}
+
+void deleteProject(const fs::path& claude, const fs::path& folder) {
+    if (folder.parent_path() != claude / "projects" || folder.filename().empty()
+        || folder.filename() == "." || folder.filename() == ".."
+        || !fs::is_directory(fs::symlink_status(folder)))
+        throw std::runtime_error(tr("это не папка проекта", "not a project folder"));
+
+    std::vector<fs::path> chats;
+    for (const auto& e : fs::directory_iterator(folder)) {
+        const auto stem = e.path().stem().u8string();
+        if (e.path().extension() == ".jsonl" && isSessionId(std::string(stem.begin(), stem.end())))
+            chats.push_back(e.path());
     }
+    const auto active = activeSessions(claude);
+    for (const auto& c : chats)
+        if (active.contains(c.stem().string()))
+            throw std::runtime_error(tr("в проекте есть открытый чат",
+                                        "a chat of this project is open"));
+    for (const auto& c : chats) deleteSession(claude, c);
+    removeAll(folder);
+}
+
+size_t memoryFileCount(const fs::path& folder) {
+    size_t count = 0;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(folder / "memory", ec), end; !ec && it != end;
+         it.increment(ec))
+        if (it->is_regular_file(ec)) ++count;
+    return count;
 }
 
 size_t purgeHistory(const fs::path& claude, const std::string& id) {

@@ -52,5 +52,7 @@ std::vector<std::filesystem::path> sessionPaths(const std::filesystem::path& cla
                                                 const std::filesystem::path& jsonl);
 
 void deleteSession(const std::filesystem::path& claude, const std::filesystem::path& jsonl);
+void deleteProject(const std::filesystem::path& claude, const std::filesystem::path& folder);
+size_t memoryFileCount(const std::filesystem::path& folder);
 
 size_t purgeHistory(const std::filesystem::path& claude, const std::string& id);
