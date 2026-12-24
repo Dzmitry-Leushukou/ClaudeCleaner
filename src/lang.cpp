@@ -8,7 +8,7 @@
 
 namespace fs = std::filesystem;
 
-static Lang current = Lang::Ru;
+static Lang current = Lang::En;
 
 static fs::path configFile() {
     const fs::path dir = configDir();
@@ -20,7 +20,7 @@ Lang lang() { return current; }
 void loadLang() {
     std::ifstream in(configFile());
     std::string s;
-    if (in >> s) current = s == "en" ? Lang::En : Lang::Ru;
+    if (in >> s) current = s == "ru" ? Lang::Ru : Lang::En;
 }
 
 bool setLang(Lang value) {

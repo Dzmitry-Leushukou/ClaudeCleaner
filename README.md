@@ -39,7 +39,7 @@ Tested on Windows 11 (g++) and Debian (gcc, clang). Nobody has built it on macOS
 
 `claude-cleaner` with no arguments opens the project list. `Enter` opens a project, then a chat. `Esc` goes back, `Q` quits.
 
-The interface starts in Russian. Press `L` to switch to English, it remembers the choice.
+The interface is in English. Press `L` for Russian, it remembers the choice.
 
 | In the chat list | |
 |---|---|
@@ -57,7 +57,7 @@ The interface starts in Russian. Press `L` to switch to English, it remembers th
 claude-cleaner list
 claude-cleaner delete <id>
 claude-cleaner delete <id> --history
-claude-cleaner lang en
+claude-cleaner lang ru
 ```
 
 `--yes` deletes without asking.

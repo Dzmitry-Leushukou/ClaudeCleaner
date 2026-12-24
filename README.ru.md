@@ -49,6 +49,8 @@ cmake --build build
 | `S` | сортировка по дате, цене, размеру |
 | `L` | русский / английский |
 
+При первом запуске интерфейс на английском. `L` включит русский, выбор запомнится.
+
 Русскую раскладку переключать не надо.
 
 ## Команды
@@ -57,7 +59,7 @@ cmake --build build
 claude-cleaner list
 claude-cleaner delete <id>
 claude-cleaner delete <id> --history
-claude-cleaner lang en
+claude-cleaner lang ru
 ```
 
 `--yes` удаляет без вопроса.
