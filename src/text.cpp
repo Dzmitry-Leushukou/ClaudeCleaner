@@ -103,6 +103,20 @@ static std::u32string lowerAll(std::string_view s) {
     return out;
 }
 
+std::string toLatinLayout(std::string_view s) {
+    static constexpr std::u32string_view kRussian = U"йцукенгшщзфывапролдячсмить";
+    static constexpr std::string_view kLatin = "qwertyuiopasdfghjklzxcvbnm";
+    static_assert(kRussian.size() == kLatin.size());
+    std::string out;
+    for (size_t i = 0; i < s.size();) {
+        const size_t start = i;
+        const size_t found = kRussian.find(lower(decode(s, i)));
+        if (found == kRussian.npos) out += s.substr(start, i - start);
+        else out += kLatin[found];
+    }
+    return out;
+}
+
 bool containsNoCase(std::string_view text, std::string_view what) {
     return lowerAll(text).find(lowerAll(what)) != std::u32string::npos;
 }

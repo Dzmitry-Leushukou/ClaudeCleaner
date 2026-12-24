@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "lang.h"
+#include "text.h"
 
 namespace fs = std::filesystem;
 
@@ -165,24 +166,14 @@ static int escapeCode() {
     }
 }
 
-static int textCode(const std::string& text) {
-    if (text.size() == 1) {
-        const char c = text[0];
-        if (c >= 'a' && c <= 'z') return c - 'a' + 'A';
-        if (c >= 'A' && c <= 'Z') return c;
-        if (c == ' ') return key::Space;
-        if (c == '/' || c == '.') return key::Slash;
-        return key::Other;
-    }
-    static constexpr struct {
-        const char* lower;
-        const char* upper;
-        char latin;
-    } kRussian[] = {{"й", "Й", 'Q'}, {"ф", "Ф", 'A'}, {"ы", "Ы", 'S'}, {"в", "В", 'D'},
-                    {"а", "А", 'F'}, {"к", "К", 'R'}, {"ш", "Ш", 'I'}, {"щ", "Щ", 'O'},
-                    {"н", "Н", 'Y'}};
-    for (const auto& k : kRussian)
-        if (text == k.lower || text == k.upper) return k.latin;
+static int textCode(const std::string& typed) {
+    const std::string text = toLatinLayout(typed);
+    if (text.size() != 1) return key::Other;
+    const char c = text[0];
+    if (c >= 'a' && c <= 'z') return c - 'a' + 'A';
+    if (c >= 'A' && c <= 'Z') return c;
+    if (c == ' ') return key::Space;
+    if (c == '/' || c == '.') return key::Slash;
     return key::Other;
 }
 
