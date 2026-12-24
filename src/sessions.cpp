@@ -1,0 +1,296 @@
+#include "sessions.h"
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <stdexcept>
+
+#include <nlohmann/json.hpp>
+
+#include "text.h"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+namespace fs = std::filesystem;
+using nlohmann::json;
+
+static std::string str(const json& r, const char* key) {
+    auto it = r.find(key);
+    return it != r.end() && it->is_string() ? it->get<std::string>() : std::string{};
+}
+
+static bool isTrue(const json& r, const char* key) {
+    auto it = r.find(key);
+    return it != r.end() && it->is_boolean() && it->get<bool>();
+}
+
+static std::string userText(const json& r) {
+    auto m = r.find("message");
+    if (m == r.end() || !m->is_object()) return {};
+    auto c = m->find("content");
+    if (c == m->end()) return {};
+    if (c->is_string()) return c->get<std::string>();
+    if (c->is_array())
+        for (const auto& b : *c)
+            if (b.is_object() && str(b, "type") == "text") return str(b, "text");
+    return {};
+}
+
+static bool has(const std::string& line, std::string_view what) {
+    return line.find(what) != std::string::npos;
+}
+
+static void readInfo(Session& s) {
+    std::ifstream in(s.file, std::ios::binary);
+    std::string line, custom, ai, last, first;
+
+    while (std::getline(in, line)) {
+        const bool title = line.starts_with(R"({"type":"custom-title")")
+                        || line.starts_with(R"({"type":"ai-title")")
+                        || line.starts_with(R"({"type":"last-prompt")");
+        const bool user = !title && first.empty() && has(line, R"("type":"user")");
+        const bool cwd = s.cwd.empty() && has(line, R"("cwd":")");
+        if (!title && !user && !cwd) continue;
+
+        const json r = json::parse(line, nullptr, false);
+        if (!r.is_object()) continue;
+        if (cwd) s.cwd = str(r, "cwd");
+
+        const std::string type = str(r, "type");
+        if (type == "custom-title") custom = str(r, "customTitle");
+        else if (type == "ai-title") ai = str(r, "aiTitle");
+        else if (type == "last-prompt") {
+            if (auto t = str(r, "lastPrompt"); !t.empty()) last = std::move(t);
+        }
+        else if (user && type == "user" && !isTrue(r, "isMeta")) {
+            if (auto t = userText(r); !t.starts_with('<')) first = std::move(t);
+        }
+    }
+
+    s.title = "(untitled)";
+    for (auto* t : {&custom, &ai, &last, &first})
+        if (!t->empty()) {
+            s.title = *t;
+            break;
+        }
+}
+
+fs::path claudeDir() {
+    if (const wchar_t* dir = _wgetenv(L"CLAUDE_CONFIG_DIR"); dir && *dir) return dir;
+    if (const wchar_t* home = _wgetenv(L"USERPROFILE"); home && *home)
+        return fs::path(home) / ".claude";
+    throw std::runtime_error("не задан USERPROFILE");
+}
+
+bool isSessionId(std::string_view id) {
+    if (id.size() != 36) return false;
+    for (size_t i = 0; i < id.size(); ++i) {
+        const bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+        if (dash ? id[i] != '-' : !std::isxdigit(static_cast<unsigned char>(id[i])))
+            return false;
+    }
+    return true;
+}
+
+std::vector<Session> loadSessions(const fs::path& claude) {
+    std::vector<Session> sessions;
+    const fs::path root = claude / "projects";
+    if (!fs::exists(root)) return sessions;
+
+    for (const auto& dir : fs::directory_iterator(root)) {
+        if (!dir.is_directory()) continue;
+        for (const auto& e : fs::directory_iterator(dir)) {
+            if (!e.is_regular_file() || e.path().extension() != ".jsonl") continue;
+            const auto stem = e.path().stem().u8string();
+            Session s;
+            s.id.assign(stem.begin(), stem.end());
+            if (!isSessionId(s.id)) continue;
+            s.file = e.path();
+            s.size = e.file_size();
+            s.time = e.last_write_time();
+            readInfo(s);
+            sessions.push_back(std::move(s));
+        }
+    }
+    std::sort(sessions.begin(), sessions.end(),
+              [](const Session& a, const Session& b) { return a.time > b.time; });
+    return sessions;
+}
+
+static std::string tagText(const std::string& s, const std::string& tag) {
+    const std::string open = "<" + tag + ">";
+    const size_t a = s.find(open);
+    if (a == s.npos) return {};
+    const size_t from = a + open.size();
+    const size_t b = s.find("</" + tag + ">", from);
+    return b == s.npos ? std::string{} : s.substr(from, b - from);
+}
+
+static std::string cleanPrompt(const std::string& s) {
+    if (s.starts_with("<command-")) {
+        const std::string args = tagText(s, "command-args");
+        return tagText(s, "command-name") + (args.empty() ? "" : " " + args);
+    }
+    if (s.starts_with("<bash-input>")) return "! " + tagText(s, "bash-input");
+    for (const char* hidden : {"<task-notification", "<local-command", "<system-reminder",
+                               "<bash-stdout", "<bash-stderr"})
+        if (s.starts_with(hidden)) return {};
+    return s;
+}
+
+static std::string toolText(const json& block) {
+    std::string text = str(block, "name");
+    if (auto in = block.find("input"); in != block.end() && in->is_object())
+        for (const char* key : {"description", "file_path", "pattern", "command",
+                                "query", "url", "skill"})
+            if (auto v = str(*in, key); !v.empty()) return text + ": " + oneLine(v, 150);
+    return text;
+}
+
+std::vector<Message> loadChat(const fs::path& file) {
+    using Role = Message::Role;
+    std::ifstream in(file, std::ios::binary);
+    if (!in) throw std::runtime_error("не удалось открыть чат");
+
+    std::vector<Message> chat;
+    std::string line;
+    while (std::getline(in, line)) {
+        const bool user = has(line, R"("type":"user")");
+        const bool claude = has(line, R"("type":"assistant")");
+        const bool queued = has(line, R"("type":"queued_command")");
+        if (!user && !claude && !queued) continue;
+        if (user && has(line, R"("type":"tool_result")")) continue;
+
+        const json r = json::parse(line, nullptr, false);
+        if (!r.is_object() || isTrue(r, "isMeta") || isTrue(r, "isSidechain")) continue;
+
+        const std::string type = str(r, "type"), time = str(r, "timestamp");
+        const auto add = [&](Role role, std::string text) {
+            if (!text.empty()) chat.push_back({role, time, std::move(text)});
+        };
+
+        const json* content = nullptr;
+        if (type == "attachment") {
+            auto a = r.find("attachment");
+            if (a == r.end() || !a->is_object() || str(*a, "type") != "queued_command") continue;
+            if (auto p = a->find("prompt"); p != a->end()) content = &*p;
+        } else if (type == "user" || type == "assistant") {
+            if (isTrue(r, "isCompactSummary")) {
+                add(Role::Note, "Здесь контекст был сжат");
+                continue;
+            }
+            auto m = r.find("message");
+            if (m == r.end() || !m->is_object()) continue;
+            if (auto c = m->find("content"); c != m->end()) content = &*c;
+        }
+        if (!content) continue;
+
+        const bool byClaude = type == "assistant";
+        const auto addText = [&](const std::string& s) {
+            if (byClaude) add(Role::Claude, s);
+            else add(Role::User, cleanPrompt(s));
+        };
+        if (content->is_string()) addText(content->get<std::string>());
+        else if (content->is_array())
+            for (const auto& b : *content) {
+                if (!b.is_object()) continue;
+                const std::string kind = str(b, "type");
+                if (kind == "text") addText(str(b, "text"));
+                else if (kind == "tool_use") add(Role::Tool, toolText(b));
+                else if (kind == "image") add(Role::User, "[картинка]");
+            }
+    }
+    return chat;
+}
+
+static bool processAlive(DWORD pid) {
+    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!h) return GetLastError() == ERROR_ACCESS_DENIED;
+    const bool alive = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+    CloseHandle(h);
+    return alive;
+}
+
+std::set<std::string> activeSessions(const fs::path& claude) {
+    std::set<std::string> ids;
+    const fs::path dir = claude / "sessions";
+    if (!fs::exists(dir)) return ids;
+
+    for (const auto& e : fs::directory_iterator(dir)) {
+        if (e.path().extension() != ".json") continue;
+        const std::string pid = e.path().stem().string();
+        if (pid.empty() || pid.size() > 9
+            || !std::all_of(pid.begin(), pid.end(),
+                            [](unsigned char c) { return std::isdigit(c); }))
+            continue;
+        if (!processAlive(std::stoul(pid))) continue;
+
+        std::ifstream in(e.path(), std::ios::binary);
+        const json r = json::parse(in, nullptr, false);
+        const std::string id = r.is_object() ? str(r, "sessionId") : std::string{};
+        if (id.empty())
+            throw std::runtime_error("не удалось определить сессию процесса " + pid);
+        ids.insert(id);
+    }
+    return ids;
+}
+
+std::vector<fs::path> sessionPaths(const fs::path& claude, const fs::path& jsonl) {
+    const std::string id = jsonl.stem().string();
+    if (!isSessionId(id)) throw std::runtime_error("неверный id сессии");
+    std::vector<fs::path> paths;
+    for (const auto& p : {jsonl.parent_path() / id,
+                          claude / "file-history" / id,
+                          claude / "session-env" / id,
+                          jsonl})
+        if (fs::exists(p)) paths.push_back(p);
+    return paths;
+}
+
+void deleteSession(const fs::path& claude, const fs::path& jsonl) {
+    const auto paths = sessionPaths(claude, jsonl);
+    if (activeSessions(claude).contains(jsonl.stem().string()))
+        throw std::runtime_error("чат сейчас открыт");
+    for (const auto& p : paths) {
+        std::error_code ec;
+        fs::remove_all(p, ec);
+        if (ec) throw std::runtime_error("ошибка удаления, код " + std::to_string(ec.value()));
+    }
+}
+
+size_t purgeHistory(const fs::path& claude, const std::string& id) {
+    const fs::path file = claude / "history.jsonl";
+    if (!fs::exists(file)) return 0;
+    fs::path tmp = file;
+    tmp += ".chm-tmp";
+
+    size_t removed = 0;
+    {
+        std::ifstream in(file, std::ios::binary);
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!in || !out) throw std::runtime_error("не удалось открыть history.jsonl");
+
+        std::string line;
+        while (std::getline(in, line)) {
+            if (has(line, id)) {
+                const json r = json::parse(line, nullptr, false);
+                if (r.is_object() && str(r, "sessionId") == id) {
+                    ++removed;
+                    continue;
+                }
+            }
+            out << line << '\n';
+        }
+        out.close();
+        if (in.bad() || !out) {
+            fs::remove(tmp);
+            throw std::runtime_error("не удалось переписать history.jsonl");
+        }
+    }
+    if (removed) fs::rename(tmp, file);
+    else fs::remove(tmp);
+    return removed;
+}
