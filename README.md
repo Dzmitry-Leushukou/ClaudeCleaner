@@ -1,20 +1,22 @@
 # claude-cleaner
 
-Удаляет старые чаты Claude Code. Работает в терминале на Windows, Linux и macOS.
+[Русский](README.ru.md)
 
-Чаты лежат в `~/.claude/projects` под именами вроде `a9dfbe1c-8c64-425d-….jsonl`, и понять, какой из них можно стереть, нельзя, пока не откроешь. Программа показывает их по проектам: название, дата, размер, цена. Чат можно прочитать перед удалением.
+Deletes old Claude Code chats. Runs in the terminal on Windows, Linux and macOS.
+
+Chats are stored in `~/.claude/projects` under names like `a9dfbe1c-8c64-425d-….jsonl`, so you can't tell which one is safe to delete without opening it. This program lists them by project with title, date, size and cost. You can read a chat before deleting it.
 
 ```
- Claude Cleaner  ›  D:\Projects\shop            чатов: 3  ·  21.4 МБ  ·  $14.82
-       Изменён              Размер       Цена   Название
- [ ] ● 2026-12-24 14:27     4.7 МБ      $3.10   Корзина не считает скидку
- [x]   2026-12-23 18:26    13.4 МБ     $10.86   Переезд на новую базу
- [ ]   2026-12-21 09:12     3.3 МБ      $0.86   Настройка линтера
+ Claude Cleaner  ›  D:\Projects\shop            chats: 3  ·  21.4 MB  ·  $14.82
+       Changed                Size       Cost   Title
+ [ ] ● 2026-12-24 14:27     4.7 MB      $3.10   Cart ignores the discount
+ [x]   2026-12-23 18:26    13.4 MB     $10.86   Move to the new database
+ [ ]   2026-12-21 09:12     3.3 MB      $0.86   Linter setup
 ```
 
-## Сборка
+## Building
 
-Нужны CMake 3.20 и компилятор с C++20.
+You need CMake 3.20 and a C++20 compiler.
 
 ```
 cmake -S . -B build
@@ -22,34 +24,34 @@ cmake --build build
 sudo cmake --install build
 ```
 
-На Windows с g++ из MSYS2:
+On Windows with g++ from MSYS2:
 
 ```
 cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=g++
 cmake --build build
 ```
 
-Потом скопируйте `build\claude-cleaner.exe` в любую папку из `PATH`.
+Then copy `build\claude-cleaner.exe` to any folder in your `PATH`.
 
-Проверено на Windows 11 (g++) и Debian (gcc, clang). На macOS и под MSVC никто ещё не собирал.
+Tested on Windows 11 (g++) and Debian (gcc, clang). Nobody has built it on macOS or with MSVC yet.
 
-## Клавиши
+## Keys
 
-`claude-cleaner` без аргументов открывает список проектов. `Enter` заходит в проект, потом в чат, `Esc` возвращает, `Q` закрывает.
+`claude-cleaner` with no arguments opens the project list. `Enter` opens a project, then a chat. `Esc` goes back, `Q` quits.
 
-| В списке чатов | |
+The interface starts in Russian. Press `L` to switch to English, it remembers the choice.
+
+| In the chat list | |
 |---|---|
-| `Пробел` | отметить |
-| `A` | отметить все |
-| `D` | удалить отмеченные или чат под курсором |
-| `I` | цена и токены по моделям |
-| `/` | поиск по названию |
-| `S` | сортировка по дате, цене, размеру |
-| `L` | русский / английский |
+| `Space` | mark |
+| `A` | mark all |
+| `D` | delete the marked chats, or the one under the cursor |
+| `I` | cost and tokens by model |
+| `/` | search by title |
+| `S` | sort by date, cost or size |
+| `L` | Russian / English |
 
-Русскую раскладку переключать не надо.
-
-## Команды
+## Commands
 
 ```
 claude-cleaner list
@@ -58,24 +60,26 @@ claude-cleaner delete <id> --history
 claude-cleaner lang en
 ```
 
-`--yes` удаляет без вопроса.
+`--yes` deletes without asking.
 
-## Удаление
+## What gets deleted
 
-Корзины нет, удалённый чат не вернуть.
+There is no trash. A deleted chat is gone.
 
-Вместе с чатом стираются его папка с сабагентами и выводом инструментов, `file-history/<id>` и `session-env/<id>`. После этого откатить файлы к состоянию из этого чата не выйдет. Папка `memory` остаётся. Чат, открытый в Claude Code (точка в списке), удалить нельзя.
+Along with the chat it removes the chat's folder with subagents and tool output, `file-history/<id>` and `session-env/<id>`. After that you can't rewind files to a state from that chat. The `memory` folder stays. A chat that is open in Claude Code (the dot in the list) can't be deleted.
 
-Ваши запросы Claude Code пишет ещё и в общий `~/.claude/history.jsonl`. Их убирает только `--history`, и Claude Code при этом должен быть закрыт. Указывать его надо сразу: когда чат уже удалён, программа не найдёт его по id.
+Claude Code also writes your prompts to a shared file, `~/.claude/history.jsonl`. Only `--history` removes them, and Claude Code has to be closed for that. Use it right away: once the chat is deleted, the program can't find it by id.
 
-## Цена
+## Cost
 
-Берётся из файла чата, её записывает Claude Code по тарифам API. На подписке это не списания. `-`: цена ещё не записана. `≥`: в сумму вошли не все чаты.
+It comes from the chat file, where Claude Code writes it at API prices. On a subscription this is not what you were charged. `-` means the cost isn't written yet. `≥` means some chats are missing from the total.
 
-## Прочее
+## Other notes
 
-Формат файлов Claude Code не документирован. Если после обновления пропали названия или цены, дело, скорее всего, в нём.
+The Claude Code file format is undocumented. If titles or costs disappear after an update, that is the likely reason.
 
-Если задана `CLAUDE_CONFIG_DIR`, программа работает с этой папкой, а не с `~/.claude`. Удобно, чтобы сначала попробовать на копии.
+If `CLAUDE_CONFIG_DIR` is set, the program uses that folder instead of `~/.claude`. Handy for trying it on a copy first.
 
-JSON разбирает [nlohmann/json](https://github.com/nlohmann/json) из `third_party`.
+JSON is parsed by [nlohmann/json](https://github.com/nlohmann/json), bundled in `third_party`.
+
+Licensed under [MIT](LICENSE).
