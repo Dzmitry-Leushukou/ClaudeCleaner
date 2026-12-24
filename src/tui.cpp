@@ -43,12 +43,6 @@ struct Hint {
     std::string what;
 };
 
-struct Command {
-    int code;
-    std::string name;
-    std::string what;
-};
-
 struct Cursor {
     size_t pos = 0;
     size_t top = 0;
@@ -194,8 +188,6 @@ public:
     }
 
 private:
-    using Clock = std::chrono::steady_clock;
-
     void setHints(const std::vector<Hint>& hints) {
         con_.updateSize();
         hints_.assign(1, {});
@@ -229,7 +221,6 @@ private:
     };
 
     void draw(const Frame& f) {
-        last_ = f;
         const size_t width = static_cast<size_t>(con_.width), page = pageSize();
         std::string out;
         int y = 1;
@@ -304,70 +295,6 @@ private:
         }
     }
 
-    int commandMenu(const std::vector<Command>& commands) {
-        const Frame under = last_;
-        std::string typed;
-        Cursor cur;
-        while (true) {
-            std::vector<const Command*> found;
-            for (const auto& c : commands)
-                if (containsNoCase(c.name, typed) || containsNoCase(c.name, toLatinLayout(typed))
-                    || containsNoCase(c.what, typed))
-                    found.push_back(&c);
-
-            setHints({{"↑ ↓", tr("выбор", "select")},
-                      {"Enter", tr("выполнить", "run")},
-                      {"Esc", tr("закрыть", "close")}});
-            status_ = "/" + typed + "█";
-            const size_t page = pageSize();
-            const size_t shown = std::min(std::max<size_t>(found.size(), 1), page);
-            cur.clamp(found.size(), shown);
-
-            Frame f = under;
-            f.body.resize(page);
-            for (size_t i = 0; i < shown; ++i) {
-                Row& row = f.body[page - shown + i];
-                if (found.empty()) {
-                    row = {{{tr("  Нет такой команды", "  No such command"), kDim}}, kBar};
-                    break;
-                }
-                const Command& c = *found[cur.top + i];
-                row = {{{"  " + padRight("/" + c.name, 14), kAccent},
-                        {padRight(c.what, 34)},
-                        {std::string(1, static_cast<char>(c.code)), kDim}},
-                       cur.top + i == cur.pos ? kSelected : kBar};
-            }
-            draw(f);
-
-            const Key pressed = con_.readKey();
-            const int code = pressed.code;
-            if (code == key::Resize || cur.move(code, found.size(), shown)) continue;
-            if (code == key::Enter && found.empty()) continue;
-            if (code == key::Enter || code == key::Escape
-                || (code == key::Backspace && typed.empty())) {
-                status_.clear();
-                last_ = under;
-                if (code == key::Enter) menuEnter_ = Clock::now();
-                return code == key::Enter ? found[cur.pos]->code : key::Resize;
-            }
-            if (code == key::Backspace) {
-                while (!typed.empty() && (typed.back() & 0xC0) == 0x80) typed.pop_back();
-                if (!typed.empty()) typed.pop_back();
-                cur = {};
-            } else if (!pressed.text.empty() && pressed.text != "/" && typed.size() < 60) {
-                typed += pressed.text;
-                cur = {};
-            }
-        }
-    }
-
-    Command sortCommand() const {
-        return {'S', "sort", tr("сортировка, сейчас ", "sorting, now ") + sortName()};
-    }
-    static Command settingsCommand() { return {'O', "settings", tr("настройки", "settings")}; }
-    static Command quitCommand() { return {'Q', "quit", tr("выход", "quit")}; }
-    static Command costCommand() { return {'I', "cost", tr("цена и токены", "cost and tokens")}; }
-
     void nextSort() {
         sort_ = sort_ == Sort::Date ? Sort::Cost : sort_ == Sort::Cost ? Sort::Size : Sort::Date;
     }
@@ -399,7 +326,9 @@ private:
                      [&](size_t i) { return projects_[i].size; });
 
             setHints({{"Enter", tr("открыть", "open")},
-                      {"/", tr("команды", "commands")},
+                      {"S", tr("сортировка: ", "sort: ") + sortName()},
+                      {"R", tr("обновить", "reload")},
+                      {"O", tr("настройки", "settings")},
                       {"Q", tr("выход", "quit")}});
             cur.clamp(view.size(), pageSize());
 
@@ -435,11 +364,7 @@ private:
             if (view.empty()) f.body = {{{{tr("  Чатов нет", "  No chats"), kDim}}}};
             draw(f);
 
-            int code = con_.readKey().code;
-            if (code == key::Slash)
-                code = commandMenu({settingsCommand(), sortCommand(),
-                                    {'R', "reload", tr("перечитать чаты", "reload chats")},
-                                    quitCommand()});
+            const int code = con_.readKey().code;
             if (code == key::Resize) continue;
             status_.clear();
             if (cur.move(code, view.size(), pageSize())) continue;
@@ -478,10 +403,13 @@ private:
                 status_ = std::string(tr("Поиск: ", "Search: ")) + filter + "█";
             } else {
                 setHints({{"Enter", tr("читать", "read")},
+                          {"I", tr("цена и токены", "cost and tokens")},
                           {tr("Пробел", "Space"), tr("отметить", "mark")},
+                          {"A", tr("все", "all")},
                           {"D", tr("удалить", "delete")},
                           {"F", tr("поиск", "search")},
-                          {"/", tr("команды", "commands")},
+                          {"S", tr("сортировка: ", "sort: ") + sortName()},
+                          {"O", tr("настройки", "settings")},
                           {"Esc", tr("назад", "back")},
                           {"Q", tr("выход", "quit")}});
             }
@@ -516,14 +444,7 @@ private:
             draw(f);
 
             const Key pressed = con_.readKey();
-            int code = pressed.code;
-            if (code == key::Slash && !typing)
-                code = commandMenu({settingsCommand(),
-                                    {'F', "search", tr("поиск по названию", "search by title")},
-                                    sortCommand(), costCommand(),
-                                    {'A', "mark-all", tr("отметить все", "mark all")},
-                                    {'D', "delete", tr("удалить отмеченные или этот", "delete marked or this one")},
-                                    quitCommand()});
+            const int code = pressed.code;
             if (code == key::Resize) continue;
             status_.clear();
             if (cur.move(code, view.size(), pageSize())) continue;
@@ -549,7 +470,7 @@ private:
                 continue;
             }
             if (code == key::Escape || code == key::Backspace || code == key::Left) return;
-            if (code == 'F') typing = true;
+            if (code == 'F' || code == key::Slash) typing = true;
             if (code == 'O') settingsScreen();
             if (code == 'S') {
                 nextSort();
@@ -747,14 +668,6 @@ private:
             draw(f);
             const int code = con_.readKey().code;
             if (code == key::Resize) continue;
-            if (code == key::Enter) {
-                const auto now = Clock::now();
-                const bool held = now - menuEnter_ < std::chrono::milliseconds(700);
-                if (held) {
-                    menuEnter_ = now;
-                    continue;
-                }
-            }
             return code == key::Enter;
         }
     }
@@ -801,8 +714,9 @@ private:
         size_t top = 0;
         while (true) {
             setHints({{"↑ ↓ PgUp PgDn Home End", tr("листать", "scroll")},
+                      {"I", tr("цена и токены", "cost and tokens")},
                       {"D", tr("удалить", "delete")},
-                      {"/", tr("команды", "commands")},
+                      {"O", tr("настройки", "settings")},
                       {"Esc", tr("назад", "back")},
                       {"Q", tr("выход", "quit")}});
             if (laidOut != con_.width) {
@@ -822,11 +736,7 @@ private:
             f.body.assign(from, from + static_cast<std::ptrdiff_t>(std::min(page, rows.size() - top)));
             draw(f);
 
-            int code = con_.readKey().code;
-            if (code == key::Slash)
-                code = commandMenu({settingsCommand(), costCommand(),
-                                    {'D', "delete", tr("удалить этот чат", "delete this chat")},
-                                    quitCommand()});
+            const int code = con_.readKey().code;
             switch (code) {
                 case key::Up: top -= top > 0; break;
                 case key::Down: ++top; break;
@@ -855,9 +765,7 @@ private:
     std::vector<Row> hints_{1};
     std::set<std::string> active_;
     std::string status_;
-    Frame last_;
     Sort sort_ = Sort::Date;
-    Clock::time_point menuEnter_{};
 };
 
 }

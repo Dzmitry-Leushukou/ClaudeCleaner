@@ -39,9 +39,7 @@ Tested on Windows 11 (g++) and Debian (gcc, clang). Nobody has built it on macOS
 
 `claude-cleaner` with no arguments opens the project list. `Enter` opens a project, then a chat. `Esc` goes back, `Q` quits.
 
-The interface is in English. For Russian, type `/settings`.
-
-`/` opens a command menu, as in Claude Code: `/settings`, `/search`, `/sort`, `/cost`, `/delete` and so on. Type a few letters to narrow it down. The most used commands also have a key:
+The interface is in English. For Russian, press `O` to open settings.
 
 | In the chat list | |
 |---|---|
