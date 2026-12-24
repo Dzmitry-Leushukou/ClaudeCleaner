@@ -558,7 +558,6 @@ private:
                 const Session& here = p.chats[view[cur.pos]];
                 if (code == key::Space) {
                     if (!marked.erase(here.id)) marked.insert(here.id);
-                    cur.move(key::Down, view.size(), pageSize());
                 } else if (code == 'A') {
                     const bool all = std::all_of(view.begin(), view.end(), [&](size_t i) {
                         return marked.contains(p.chats[i].id);
