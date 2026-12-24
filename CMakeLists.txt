@@ -11,6 +11,7 @@ endif()
 
 add_executable(claude-cleaner
     src/main.cpp
+    src/keys.cpp
     src/lang.cpp
     src/sessions.cpp
     src/text.cpp

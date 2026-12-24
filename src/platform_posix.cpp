@@ -14,7 +14,6 @@
 #include <unistd.h>
 
 #include "lang.h"
-#include "text.h"
 
 namespace fs = std::filesystem;
 
@@ -166,17 +165,6 @@ static int escapeCode() {
     }
 }
 
-static int textCode(const std::string& typed) {
-    const std::string text = toLatinLayout(typed);
-    if (text.size() != 1) return key::Other;
-    const char c = text[0];
-    if (c >= 'a' && c <= 'z') return c - 'a' + 'A';
-    if (c >= 'A' && c <= 'Z') return c;
-    if (c == ' ') return key::Space;
-    if (c == '/' || c == '.') return key::Slash;
-    return key::Other;
-}
-
 Key Terminal::readKey() {
     while (true) {
         pollfd p[2] = {{STDIN_FILENO, POLLIN, 0}, {signalPipe[0], POLLIN, 0}};
@@ -209,7 +197,7 @@ Key Terminal::readKey() {
             if (!readByte(c, 50)) break;
             text += static_cast<char>(c);
         }
-        return {textCode(text), text};
+        return {keyFromText(text), text};
     }
 }
 

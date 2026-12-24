@@ -41,6 +41,8 @@ struct Key {
     std::string text;
 };
 
+int keyFromText(const std::string& typed);
+
 class Terminal {
 public:
     Terminal();

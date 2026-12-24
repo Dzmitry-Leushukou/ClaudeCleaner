@@ -135,12 +135,12 @@ Key Terminal::readKey() {
         const WORD vk = k.wVirtualKeyCode;
         const bool ctrl = k.dwControlKeyState & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED);
         const bool alt = k.dwControlKeyState & (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED);
-        if (ctrl && vk == 'C') throw Quit{};
-        if (vk == 0 || vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_CAPITAL
+        const wchar_t c = k.uChar.UnicodeChar;
+        if ((ctrl && vk == 'C') || (vk == 0 && c == 3)) throw Quit{};
+        if ((vk == 0 && c < L' ') || vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_CAPITAL
             || vk == VK_LWIN || vk == VK_RWIN || ctrl || alt)
             continue;
 
-        const wchar_t c = k.uChar.UnicodeChar;
         if (IS_HIGH_SURROGATE(c)) {
             state_->highSurrogate = c;
             continue;
@@ -152,6 +152,7 @@ Key Terminal::readKey() {
             result.text = toUtf8(std::wstring_view(&c, 1));
         }
         state_->highSurrogate = 0;
+        if (vk == 0) result.code = keyFromText(result.text);
         return result;
     }
 }
