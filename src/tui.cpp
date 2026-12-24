@@ -195,6 +195,8 @@ public:
     }
 
 private:
+    using Clock = std::chrono::steady_clock;
+
     void setHints(const std::vector<Hint>& hints) {
         con_.updateSize();
         hints_.assign(1, {});
@@ -346,6 +348,7 @@ private:
                 || (code == key::Backspace && typed.empty())) {
                 status_.clear();
                 last_ = under;
+                if (code == key::Enter) menuEnter_ = Clock::now();
                 return code == key::Enter ? found[cur.pos]->code : key::Resize;
             }
             if (code == key::Backspace) {
@@ -722,7 +725,7 @@ private:
     bool confirm(const Project& p, const std::set<std::string>& ids) {
         con_.dropPendingKeys();
         while (true) {
-            setHints({{"Y", tr("удалить", "delete")},
+            setHints({{"Enter", tr("удалить", "delete")},
                       {tr("любая другая клавиша", "any other key"), tr("отмена", "cancel")}});
             Frame f;
             f.back = kDanger;
@@ -745,7 +748,15 @@ private:
             draw(f);
             const int code = con_.readKey().code;
             if (code == key::Resize) continue;
-            return code == 'Y';
+            if (code == key::Enter) {
+                const auto now = Clock::now();
+                const bool held = now - menuEnter_ < std::chrono::milliseconds(700);
+                if (held) {
+                    menuEnter_ = now;
+                    continue;
+                }
+            }
+            return code == key::Enter;
         }
     }
 
@@ -847,6 +858,7 @@ private:
     std::string status_;
     Frame last_;
     Sort sort_ = Sort::Date;
+    Clock::time_point menuEnter_{};
 };
 
 }
