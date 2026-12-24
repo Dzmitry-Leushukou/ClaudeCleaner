@@ -19,10 +19,9 @@ namespace {
 
 const char* const kPlain = "";
 const char* const kDim = "\x1b[38;5;245m";
-const char* const kAccent = "\x1b[1;38;5;173m";
-const char* const kGreen = "\x1b[1;38;5;71m";
-const char* const kMoney = "\x1b[38;5;179m";
-const char* const kWarn = "\x1b[1;38;5;179m";
+const char* const kAccent = "\x1b[1;38;5;78m";
+const char* const kMoney = "\x1b[38;5;114m";
+const char* const kUser = "\x1b[1;38;5;75m";
 
 const char* const kNoBack = "\x1b[0m";
 const char* const kBar = "\x1b[0;38;5;255;48;5;236m";
@@ -265,7 +264,7 @@ private:
                 out += std::string("\x1b[0m") + kDim
                      + (i >= thumbTop && i < thumbTop + thumb ? "█" : "│");
         }
-        put({{{" " + status_, kWarn}}}, width);
+        put({{{" " + status_, kAccent}}}, width);
         for (const auto& h : hints_) put(h, width);
         out += "\x1b[0m";
         con_.write(out);
@@ -506,7 +505,7 @@ private:
                 const auto& c = p.chats[view[i]];
                 const bool mark = marked.contains(c.id);
                 f.body.push_back({{{mark ? " [x] " : " [ ] ", mark ? kAccent : kDim},
-                                   {active_.contains(c.id) ? "● " : "  ", kGreen},
+                                   {active_.contains(c.id) ? "● " : "  ", kAccent},
                                    {formatTime(c.time), kDim},
                                    {padLeft(formatSize(c.size), 11), kDim},
                                    {padLeft(costText(c), 11), kMoney},
@@ -601,7 +600,7 @@ private:
             f.title = std::string("Claude Cleaner  ›  ") + tr("Настройки", "Settings");
             f.columns.spans = {{std::string(" ") + tr("Язык", "Language"), kDim}};
             for (size_t i = 0; i < kCount; ++i)
-                f.body.push_back({{{kLanguages[i].value == lang() ? "  ● " : "    ", kGreen},
+                f.body.push_back({{{kLanguages[i].value == lang() ? "  ● " : "    ", kAccent},
                                    {kLanguages[i].name}},
                                   i == cur.pos ? kSelected : kNoBack});
             draw(f);
@@ -770,7 +769,7 @@ private:
                 if (!rows.empty()) rows.push_back({});
                 if (who != 2)
                     rows.push_back({{{who == 0 ? tr(" Вы", " You") : " Claude",
-                                      who == 0 ? kGreen : kAccent},
+                                      who == 0 ? kUser : kAccent},
                                      {"  " + formatIso(m.time), kDim}}});
                 speaker = who;
             } else if (m.role != Role::Tool) {
@@ -779,7 +778,7 @@ private:
             const bool dim = m.role == Role::Tool || m.role == Role::Note;
             const std::string prefix = m.role == Role::Tool ? "> " : "";
             for (const auto& line : wrap(prefix + sanitize(m.text), width - 3))
-                rows.push_back({{{" │ ", who == 0 ? kGreen : who == 1 ? kAccent : kDim},
+                rows.push_back({{{" │ ", who == 0 ? kUser : who == 1 ? kAccent : kDim},
                                  {line, dim ? kDim : kPlain}}});
         }
         if (rows.empty())
