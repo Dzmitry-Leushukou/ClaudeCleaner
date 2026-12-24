@@ -1,17 +1,18 @@
 #include "lang.h"
 
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
+
+#include "platform.h"
 
 namespace fs = std::filesystem;
 
 static Lang current = Lang::Ru;
 
 static fs::path configFile() {
-    const wchar_t* dir = _wgetenv(L"APPDATA");
-    return dir && *dir ? fs::path(dir) / "claude-cleaner" / "lang.txt" : fs::path{};
+    const fs::path dir = configDir();
+    return dir.empty() ? dir : dir / "claude-cleaner" / "lang.txt";
 }
 
 Lang lang() { return current; }

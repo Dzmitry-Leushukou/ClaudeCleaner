@@ -14,12 +14,22 @@ add_executable(claude-cleaner
     src/lang.cpp
     src/sessions.cpp
     src/text.cpp
-    src/tui.cpp)
+    src/tui.cpp
+)
+if(WIN32)
+    target_sources(claude-cleaner PRIVATE src/platform_windows.cpp)
+else()
+    target_sources(claude-cleaner PRIVATE src/platform_posix.cpp)
+endif()
 target_include_directories(claude-cleaner SYSTEM PRIVATE third_party)
 
 if(MSVC)
     target_compile_options(claude-cleaner PRIVATE /utf-8 /W4)
 else()
     target_compile_options(claude-cleaner PRIVATE -Wall -Wextra)
+endif()
+if(MINGW)
     target_link_options(claude-cleaner PRIVATE -static)
 endif()
+
+install(TARGETS claude-cleaner)

@@ -2,11 +2,6 @@
 
 #include <algorithm>
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-
 static constexpr char32_t kBad = 0xFFFD;
 
 static char32_t decode(std::string_view s, size_t& i) {
@@ -89,27 +84,27 @@ static std::string padding(std::string_view s, size_t width) {
 std::string padLeft(std::string_view s, size_t width) { return padding(s, width) + std::string(s); }
 std::string padRight(std::string_view s, size_t width) { return std::string(s) + padding(s, width); }
 
-std::wstring toWide(std::string_view s) {
-    const int size = static_cast<int>(s.size());
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), size, nullptr, 0);
-    std::wstring w(static_cast<size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), size, w.data(), n);
-    return w;
+static char32_t lower(char32_t c) {
+    const auto in = [c](char32_t a, char32_t b) { return c >= a && c <= b; };
+    if (in('A', 'Z') || (in(0xC0, 0xDE) && c != 0xD7) || in(0x0391, 0x03A9) || in(0x0410, 0x042F))
+        return c + 32;
+    if (in(0x0400, 0x040F)) return c + 80;
+    if (in(0x0100, 0x012F) || in(0x0132, 0x0137) || in(0x014A, 0x0177) || in(0x0460, 0x0481)
+        || in(0x048A, 0x04BF) || in(0x04D0, 0x052F) || in(0x1E00, 0x1E95) || in(0x1EA0, 0x1EFF))
+        return c | 1;
+    if ((in(0x0139, 0x0148) || in(0x0179, 0x017E) || in(0x04C1, 0x04CE)) && c % 2 == 1)
+        return c + 1;
+    return c;
 }
 
-std::string toUtf8(std::wstring_view s) {
-    const int size = static_cast<int>(s.size());
-    const int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), size, nullptr, 0, nullptr, nullptr);
-    std::string u(static_cast<size_t>(n), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, s.data(), size, u.data(), n, nullptr, nullptr);
-    return u;
+static std::u32string lowerAll(std::string_view s) {
+    std::u32string out;
+    for (size_t i = 0; i < s.size();) out += lower(decode(s, i));
+    return out;
 }
 
 bool containsNoCase(std::string_view text, std::string_view what) {
-    std::wstring a = toWide(text), b = toWide(what);
-    CharLowerBuffW(a.data(), static_cast<DWORD>(a.size()));
-    CharLowerBuffW(b.data(), static_cast<DWORD>(b.size()));
-    return a.find(b) != std::wstring::npos;
+    return lowerAll(text).find(lowerAll(what)) != std::u32string::npos;
 }
 
 std::vector<std::string> wrap(std::string_view s, size_t width) {

@@ -5,14 +5,10 @@
 #include <vector>
 
 #include "lang.h"
+#include "platform.h"
 #include "sessions.h"
 #include "text.h"
 #include "tui.h"
-
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
 
 namespace fs = std::filesystem;
 
@@ -126,7 +122,7 @@ static int usage() {
 }
 
 int main(int argc, char** argv) {
-    SetConsoleOutputCP(CP_UTF8);
+    prepareOutput();
     loadLang();
     try {
         const std::vector<std::string> args(argv + 1, argv + argc);

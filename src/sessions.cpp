@@ -8,12 +8,8 @@
 #include <nlohmann/json.hpp>
 
 #include "lang.h"
+#include "platform.h"
 #include "text.h"
-
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
 
 namespace fs = std::filesystem;
 using nlohmann::json;
@@ -110,10 +106,9 @@ static void readInfo(Session& s) {
 }
 
 fs::path claudeDir() {
-    if (const wchar_t* dir = _wgetenv(L"CLAUDE_CONFIG_DIR"); dir && *dir) return dir;
-    if (const wchar_t* home = _wgetenv(L"USERPROFILE"); home && *home)
-        return fs::path(home) / ".claude";
-    throw std::runtime_error(tr("не задан USERPROFILE", "USERPROFILE is not set"));
+    if (const fs::path dir = envPath("CLAUDE_CONFIG_DIR"); !dir.empty()) return dir;
+    if (const fs::path home = homeDir(); !home.empty()) return home / ".claude";
+    throw std::runtime_error(tr("не найдена домашняя папка", "home folder not found"));
 }
 
 bool isSessionId(std::string_view id) {
@@ -235,14 +230,6 @@ std::vector<Message> loadChat(const fs::path& file) {
             }
     }
     return chat;
-}
-
-static bool processAlive(DWORD pid) {
-    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
-    if (!h) return GetLastError() == ERROR_ACCESS_DENIED;
-    const bool alive = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
-    CloseHandle(h);
-    return alive;
 }
 
 std::set<std::string> activeSessions(const fs::path& claude) {
