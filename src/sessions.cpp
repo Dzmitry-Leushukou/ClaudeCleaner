@@ -7,6 +7,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "lang.h"
 #include "text.h"
 
 #ifndef NOMINMAX
@@ -70,7 +71,6 @@ static void readInfo(Session& s) {
         }
     }
 
-    s.title = "(untitled)";
     for (auto* t : {&custom, &ai, &last, &first})
         if (!t->empty()) {
             s.title = *t;
@@ -82,7 +82,7 @@ fs::path claudeDir() {
     if (const wchar_t* dir = _wgetenv(L"CLAUDE_CONFIG_DIR"); dir && *dir) return dir;
     if (const wchar_t* home = _wgetenv(L"USERPROFILE"); home && *home)
         return fs::path(home) / ".claude";
-    throw std::runtime_error("не задан USERPROFILE");
+    throw std::runtime_error(tr("не задан USERPROFILE", "USERPROFILE is not set"));
 }
 
 bool isSessionId(std::string_view id) {
@@ -153,7 +153,7 @@ static std::string toolText(const json& block) {
 std::vector<Message> loadChat(const fs::path& file) {
     using Role = Message::Role;
     std::ifstream in(file, std::ios::binary);
-    if (!in) throw std::runtime_error("не удалось открыть чат");
+    if (!in) throw std::runtime_error(tr("не удалось открыть чат", "cannot open the chat"));
 
     std::vector<Message> chat;
     std::string line;
@@ -179,7 +179,7 @@ std::vector<Message> loadChat(const fs::path& file) {
             if (auto p = a->find("prompt"); p != a->end()) content = &*p;
         } else if (type == "user" || type == "assistant") {
             if (isTrue(r, "isCompactSummary")) {
-                add(Role::Note, "Здесь контекст был сжат");
+                add(Role::Note, tr("Здесь контекст был сжат", "Context was compacted here"));
                 continue;
             }
             auto m = r.find("message");
@@ -200,7 +200,7 @@ std::vector<Message> loadChat(const fs::path& file) {
                 const std::string kind = str(b, "type");
                 if (kind == "text") addText(str(b, "text"));
                 else if (kind == "tool_use") add(Role::Tool, toolText(b));
-                else if (kind == "image") add(Role::User, "[картинка]");
+                else if (kind == "image") add(Role::User, tr("[картинка]", "[image]"));
             }
     }
     return chat;
@@ -232,7 +232,8 @@ std::set<std::string> activeSessions(const fs::path& claude) {
         const json r = json::parse(in, nullptr, false);
         const std::string id = r.is_object() ? str(r, "sessionId") : std::string{};
         if (id.empty())
-            throw std::runtime_error("не удалось определить сессию процесса " + pid);
+            throw std::runtime_error(tr("не удалось определить сессию процесса ",
+                                        "cannot tell the session of process ") + pid);
         ids.insert(id);
     }
     return ids;
@@ -240,7 +241,7 @@ std::set<std::string> activeSessions(const fs::path& claude) {
 
 std::vector<fs::path> sessionPaths(const fs::path& claude, const fs::path& jsonl) {
     const std::string id = jsonl.stem().string();
-    if (!isSessionId(id)) throw std::runtime_error("неверный id сессии");
+    if (!isSessionId(id)) throw std::runtime_error(tr("неверный id сессии", "invalid session id"));
     std::vector<fs::path> paths;
     for (const auto& p : {jsonl.parent_path() / id,
                           claude / "file-history" / id,
@@ -253,11 +254,12 @@ std::vector<fs::path> sessionPaths(const fs::path& claude, const fs::path& jsonl
 void deleteSession(const fs::path& claude, const fs::path& jsonl) {
     const auto paths = sessionPaths(claude, jsonl);
     if (activeSessions(claude).contains(jsonl.stem().string()))
-        throw std::runtime_error("чат сейчас открыт");
+        throw std::runtime_error(tr("чат сейчас открыт", "the chat is open now"));
     for (const auto& p : paths) {
         std::error_code ec;
         fs::remove_all(p, ec);
-        if (ec) throw std::runtime_error("ошибка удаления, код " + std::to_string(ec.value()));
+        if (ec) throw std::runtime_error(tr("ошибка удаления, код ", "delete error, code ")
+                                         + std::to_string(ec.value()));
     }
 }
 
@@ -271,7 +273,7 @@ size_t purgeHistory(const fs::path& claude, const std::string& id) {
     {
         std::ifstream in(file, std::ios::binary);
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!in || !out) throw std::runtime_error("не удалось открыть history.jsonl");
+        if (!in || !out) throw std::runtime_error(tr("не удалось открыть history.jsonl", "cannot open history.jsonl"));
 
         std::string line;
         while (std::getline(in, line)) {
@@ -287,7 +289,8 @@ size_t purgeHistory(const fs::path& claude, const std::string& id) {
         out.close();
         if (in.bad() || !out) {
             fs::remove(tmp);
-            throw std::runtime_error("не удалось переписать history.jsonl");
+            throw std::runtime_error(tr("не удалось переписать history.jsonl",
+                                        "cannot rewrite history.jsonl"));
         }
     }
     if (removed) fs::rename(tmp, file);

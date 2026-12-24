@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "lang.h"
 #include "sessions.h"
 #include "text.h"
 
@@ -22,12 +23,20 @@ namespace {
 struct Quit {};
 
 const char* const kPlain = "";
-const char* const kTitle = "\x1b[1;36m";
-const char* const kDim = "\x1b[90m";
-const char* const kUser = "\x1b[1;32m";
-const char* const kClaude = "\x1b[1;35m";
-const char* const kWarn = "\x1b[1;33m";
-const char* const kCursor = "\x1b[7m";
+const char* const kDim = "\x1b[38;5;245m";
+const char* const kAccent = "\x1b[1;38;5;173m";
+const char* const kGreen = "\x1b[1;38;5;71m";
+const char* const kWarn = "\x1b[1;38;5;179m";
+
+const char* const kNoBack = "\x1b[0m";
+const char* const kBar = "\x1b[0;38;5;255;48;5;236m";
+const char* const kSelected = "\x1b[0;38;5;255;48;5;239m";
+const char* const kDanger = "\x1b[0;1;38;5;255;48;5;124m";
+
+struct Key {
+    WORD code = 0;
+    wchar_t ch = 0;
+};
 
 class Console {
 public:
@@ -40,12 +49,13 @@ public:
         if (!SetConsoleMode(out_, outMode_ | ENABLE_PROCESSED_OUTPUT
                                       | ENABLE_VIRTUAL_TERMINAL_PROCESSING)) {
             SetConsoleMode(in_, inMode_);
-            throw std::runtime_error("консоль не поддерживает управляющие последовательности");
+            throw std::runtime_error(tr("консоль не поддерживает управляющие последовательности",
+                                        "the console does not support escape sequences"));
         }
         write("\x1b[?1049h\x1b[?25l\x1b[?7l");
     }
     ~Console() {
-        write("\x1b[?7h\x1b[?25h\x1b[?1049l");
+        write("\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l");
         SetConsoleMode(out_, outMode_);
         SetConsoleMode(in_, inMode_);
     }
@@ -53,10 +63,7 @@ public:
     Console& operator=(const Console&) = delete;
 
     void write(const std::string& s) {
-        const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
-                                          nullptr, 0);
-        std::wstring w(n, L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+        const std::wstring w = toWide(s);
         DWORD done = 0;
         WriteConsoleW(out_, w.data(), static_cast<DWORD>(w.size()), &done, nullptr);
     }
@@ -64,16 +71,19 @@ public:
     void updateSize() {
         CONSOLE_SCREEN_BUFFER_INFO i{};
         if (!GetConsoleScreenBufferInfo(out_, &i)) return;
-        width = std::max(20, i.srWindow.Right - i.srWindow.Left + 1);
-        height = std::max(6, i.srWindow.Bottom - i.srWindow.Top + 1);
+        const int w = std::max(20, i.srWindow.Right - i.srWindow.Left + 1);
+        const int h = std::max(8, i.srWindow.Bottom - i.srWindow.Top + 1);
+        if (w != width || h != height) write("\x1b[0m\x1b[2J");
+        width = w;
+        height = h;
     }
 
-    WORD readKey() {
+    Key readKey() {
         while (true) {
             INPUT_RECORD r;
             DWORD n = 0;
             if (!ReadConsoleInputW(in_, &r, 1, &n)) throw Quit{};
-            if (r.EventType == WINDOW_BUFFER_SIZE_EVENT) return 0;
+            if (r.EventType == WINDOW_BUFFER_SIZE_EVENT) return {};
             if (r.EventType != KEY_EVENT || !r.Event.KeyEvent.bKeyDown) continue;
 
             const auto& k = r.Event.KeyEvent;
@@ -84,7 +94,7 @@ public:
             if (vk == 0 || vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU
                 || vk == VK_CAPITAL || vk == VK_LWIN || vk == VK_RWIN || ctrl || alt)
                 continue;
-            return vk;
+            return {vk, k.uChar.UnicodeChar};
         }
     }
 
@@ -100,9 +110,19 @@ private:
     DWORD outMode_ = 0;
 };
 
-struct Row {
+struct Span {
     std::string text;
     const char* style = kPlain;
+};
+
+struct Row {
+    std::vector<Span> spans;
+    const char* back = kNoBack;
+};
+
+struct Hint {
+    std::string key;
+    std::string what;
 };
 
 struct Cursor {
@@ -136,15 +156,18 @@ std::string utf8(const fs::path& p) {
     return {s.begin(), s.end()};
 }
 
-std::string formatTime(fs::file_time_type t) {
-    using namespace std::chrono;
-    const auto sys = clock_cast<system_clock>(t);
-    const std::time_t secs = system_clock::to_time_t(time_point_cast<system_clock::duration>(sys));
+std::string formatTime(std::time_t secs) {
     std::tm tm{};
     if (localtime_s(&tm, &secs) != 0) return std::string(16, ' ');
     char buf[32];
     std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M", &tm);
     return buf;
+}
+
+std::string formatTime(fs::file_time_type t) {
+    using namespace std::chrono;
+    const auto sys = clock_cast<system_clock>(t);
+    return formatTime(system_clock::to_time_t(time_point_cast<system_clock::duration>(sys)));
 }
 
 std::string formatIso(const std::string& iso) {
@@ -162,148 +185,336 @@ std::string formatIso(const std::string& iso) {
 std::string formatSize(std::uintmax_t bytes) {
     char buf[32];
     const double kb = static_cast<double>(bytes) / 1024;
-    if (kb < 1000) std::snprintf(buf, sizeof buf, "%6.0f КБ", kb);
-    else std::snprintf(buf, sizeof buf, "%6.1f МБ", kb / 1024);
+    if (kb < 1000) std::snprintf(buf, sizeof buf, "%.0f %s", kb, tr("КБ", "KB"));
+    else std::snprintf(buf, sizeof buf, "%.1f %s", kb / 1024, tr("МБ", "MB"));
     return buf;
+}
+
+std::string titleText(const Session& s) {
+    return s.title.empty() ? tr("(без названия)", "(untitled)") : oneLine(s.title, 300);
 }
 
 struct Project {
     fs::path folder;
     std::string name;
     std::vector<Session> chats;
+    std::uintmax_t size = 0;
+
+    void sum() {
+        size = 0;
+        for (const auto& c : chats) size += c.size;
+    }
 };
+
+enum class Sort { Date, Size };
 
 class App {
 public:
     explicit App(fs::path claude) : claude_(std::move(claude)) {}
 
     void run() {
-        draw("Claude cleaner", {{"Загрузка..."}}, "");
         load();
         projectsScreen();
     }
 
 private:
-    size_t pageSize() const { return static_cast<size_t>(con_.height - 4); }
+    void setHints(const std::vector<Hint>& hints) {
+        con_.updateSize();
+        hints_.assign(1, {});
+        size_t used = 0;
+        for (const auto& h : hints) {
+            size_t w = 0;
+            clip(h.key + h.what, std::string::npos, w);
+            w += 4;
+            if (used && used + w > static_cast<size_t>(con_.width)) {
+                hints_.emplace_back();
+                used = 0;
+            }
+            hints_.back().spans.push_back({" " + h.key + " ", kAccent});
+            hints_.back().spans.push_back({h.what + "  ", kDim});
+            used += w;
+        }
+    }
 
-    void draw(const std::string& title, const std::vector<Row>& body, const std::string& help) {
-        const size_t width = static_cast<size_t>(con_.width);
-        std::string frame;
+    size_t pageSize() const {
+        const size_t taken = 3 + hints_.size(), height = static_cast<size_t>(con_.height);
+        return height > taken ? height - taken : 1;
+    }
+
+    struct Frame {
+        std::string title;
+        std::string right;
+        Row columns;
+        std::vector<Row> body;
+        size_t top = 0, total = 0;
+        const char* back = kBar;
+    };
+
+    void draw(const Frame& f) {
+        const size_t width = static_cast<size_t>(con_.width), page = pageSize();
+        std::string out;
         int y = 1;
-        const auto put = [&](const std::string& text, const char* style) {
-            frame += "\x1b[" + std::to_string(y++) + ";1H" + style + fit(text, width) + "\x1b[0m";
+        const auto put = [&](const Row& row, size_t room) {
+            out += "\x1b[" + std::to_string(y++) + ";1H" + row.back;
+            for (const auto& s : row.spans) {
+                size_t used = 0;
+                const auto text = clip(s.text, room, used);
+                out += s.style;
+                out += text;
+                out += row.back;
+                room -= used;
+                if (text.size() < s.text.size()) break;
+            }
+            out.append(room, ' ');
         };
-        put(title, kTitle);
-        put("", kPlain);
-        for (size_t i = 0; i < pageSize(); ++i)
-            if (i < body.size()) put(body[i].text, body[i].style);
-            else put("", kPlain);
-        put(status_, kWarn);
-        put(help, kDim);
-        con_.write(frame);
+
+        size_t rightWidth = 0;
+        clip(f.right, width / 2, rightWidth);
+        const size_t leftWidth = width - rightWidth - 2;
+        size_t used = 0;
+        const std::string left(clip(" " + f.title, leftWidth, used));
+        put({{{left + std::string(leftWidth - used + 1, ' ')}, {f.right}}, f.back}, width);
+        put(f.columns, width);
+
+        const bool scroll = f.total > page;
+        const size_t thumb = scroll ? std::max<size_t>(1, page * page / f.total) : 0;
+        const size_t thumbTop = scroll ? f.top * (page - thumb) / (f.total - page) : 0;
+        for (size_t i = 0; i < page; ++i) {
+            put(i < f.body.size() ? f.body[i] : Row{}, scroll ? width - 1 : width);
+            if (scroll)
+                out += std::string("\x1b[0m") + kDim
+                     + (i >= thumbTop && i < thumbTop + thumb ? "█" : "│");
+        }
+        put({{{" " + status_, kWarn}}}, width);
+        for (const auto& h : hints_) put(h, width);
+        out += "\x1b[0m";
+        con_.write(out);
+    }
+
+    void drawBusy(const std::string& title, const std::string& text) {
+        setHints({});
+        Frame f;
+        f.title = title;
+        f.body = {{{{"  " + text, kDim}}}};
+        draw(f);
     }
 
     void load() {
+        drawBusy("Claude Cleaner", tr("Загрузка...", "Loading..."));
         projects_.clear();
         for (auto& s : loadSessions(claude_)) {
             const fs::path folder = s.file.parent_path();
             auto it = std::find_if(projects_.begin(), projects_.end(),
                                    [&](const Project& p) { return p.folder == folder; });
             if (it == projects_.end()) {
-                projects_.push_back({folder, utf8(folder.filename()), {}});
+                projects_.push_back({folder, utf8(folder.filename()), {}, 0});
                 it = projects_.end() - 1;
             }
             if (it->chats.empty() && !s.cwd.empty()) it->name = s.cwd;
             it->chats.push_back(std::move(s));
         }
-    }
-
-    void projectsScreen() {
-        Cursor cur;
-        while (true) {
-            con_.updateSize();
-            cur.clamp(projects_.size(), pageSize());
-
-            std::vector<Row> rows;
-            for (size_t i = cur.top; i < projects_.size() && rows.size() < pageSize(); ++i) {
-                const auto& p = projects_[i];
-                std::uintmax_t size = 0;
-                for (const auto& c : p.chats) size += c.size;
-                char count[32];
-                std::snprintf(count, sizeof count, "%5zu", p.chats.size());
-                rows.push_back({" " + formatTime(p.chats.front().time) + count + "  "
-                                    + formatSize(size) + "  " + oneLine(p.name, 300),
-                                i == cur.pos ? kCursor : kPlain});
-            }
-            if (projects_.empty()) rows.push_back({" Чатов нет"});
-            draw("Проекты: " + std::to_string(projects_.size())
-                     + "   (последний чат, число чатов, размер, папка)",
-                 rows, "Стрелки: выбор   Enter: открыть   R: обновить   Q: выход");
-
-            const WORD key = con_.readKey();
-            if (key == 0) continue;
-            status_.clear();
-            if (cur.move(key, projects_.size(), pageSize())) continue;
-            if (key == 'Q' || key == VK_ESCAPE) return;
-            if (key == 'R') load();
-            if ((key == VK_RETURN || key == VK_RIGHT) && !projects_.empty()) {
-                chatsScreen(projects_[cur.pos]);
-                if (projects_[cur.pos].chats.empty())
-                    projects_.erase(projects_.begin() + static_cast<std::ptrdiff_t>(cur.pos));
-            }
-        }
+        for (auto& p : projects_) p.sum();
     }
 
     void refreshActive() {
         try {
             active_ = activeSessions(claude_);
         } catch (const std::exception& e) {
-            status_ = std::string("Не знаю, какие чаты открыты: ") + e.what();
+            status_ = std::string(tr("Не знаю, какие чаты открыты: ",
+                                     "Cannot tell which chats are open: ")) + e.what();
+        }
+    }
+
+    void switchLang() {
+        if (!setLang(lang() == Lang::Ru ? Lang::En : Lang::Ru))
+            status_ = tr("Не удалось сохранить язык", "Cannot save the language");
+    }
+
+    void nextSort() {
+        sort_ = sort_ == Sort::Date ? Sort::Size : Sort::Date;
+    }
+
+    std::string sortName() const {
+        switch (sort_) {
+            case Sort::Size: return tr("по размеру", "by size");
+            default: return tr("по дате", "by date");
+        }
+    }
+
+    template <class SizeOf>
+    void sortView(std::vector<size_t>& view, SizeOf sizeOf) const {
+        if (sort_ == Sort::Size)
+            std::stable_sort(view.begin(), view.end(),
+                             [&](size_t a, size_t b) { return sizeOf(a) > sizeOf(b); });
+    }
+
+    void projectsScreen() {
+        Cursor cur;
+        while (true) {
+            std::vector<size_t> view;
+            for (size_t i = 0; i < projects_.size(); ++i) view.push_back(i);
+            sortView(view, [&](size_t i) { return projects_[i].size; });
+
+            setHints({{"Enter", tr("открыть", "open")},
+                      {"S", tr("сортировка: ", "sort: ") + sortName()},
+                      {"R", tr("обновить", "reload")},
+                      {"L", tr("English", "Русский")},
+                      {"Q", tr("выход", "quit")}});
+            cur.clamp(view.size(), pageSize());
+
+            Frame f;
+            f.title = std::string("Claude Cleaner  ›  ") + tr("Проекты", "Projects");
+            std::uintmax_t size = 0;
+            size_t chats = 0;
+            for (const auto& p : projects_) {
+                size += p.size;
+                chats += p.chats.size();
+            }
+            f.right = tr("чатов: ", "chats: ") + std::to_string(chats) + "  ·  "
+                    + formatSize(size);
+            f.columns.spans = {{" " + padRight(tr("Последний чат", "Last chat"), 16)
+                                    + padLeft(tr("Чатов", "Chats"), 8)
+                                    + padLeft(tr("Размер", "Size"), 11) + "   "
+                                    + tr("Папка", "Folder"),
+                                kDim}};
+            f.top = cur.top;
+            f.total = view.size();
+            for (size_t i = cur.top; i < view.size() && f.body.size() < pageSize(); ++i) {
+                const auto& p = projects_[view[i]];
+                f.body.push_back({{{" " + formatTime(p.chats.front().time), kDim},
+                                   {padLeft(std::to_string(p.chats.size()), 8)},
+                                   {padLeft(formatSize(p.size), 11), kDim},
+                                   {"   " + oneLine(p.name, 300)}},
+                                  i == cur.pos ? kSelected : kNoBack});
+            }
+            if (view.empty()) f.body = {{{{tr("  Чатов нет", "  No chats"), kDim}}}};
+            draw(f);
+
+            const WORD key = con_.readKey().code;
+            if (key == 0) continue;
+            status_.clear();
+            if (cur.move(key, view.size(), pageSize())) continue;
+            if (key == 'Q' || key == VK_ESCAPE) return;
+            if (key == 'R') load();
+            if (key == 'L') switchLang();
+            if (key == 'S') {
+                nextSort();
+                cur = {};
+            }
+            if ((key == VK_RETURN || key == VK_RIGHT) && !view.empty()) {
+                const size_t index = view[cur.pos];
+                chatsScreen(projects_[index]);
+                if (projects_[index].chats.empty())
+                    projects_.erase(projects_.begin() + static_cast<std::ptrdiff_t>(index));
+            }
         }
     }
 
     void chatsScreen(Project& p) {
         Cursor cur;
         std::set<std::string> marked;
+        std::wstring filter;
+        bool typing = false;
         refreshActive();
         while (!p.chats.empty()) {
-            con_.updateSize();
-            cur.clamp(p.chats.size(), pageSize());
+            const std::string what = toUtf8(filter);
+            std::vector<size_t> view;
+            for (size_t i = 0; i < p.chats.size(); ++i)
+                if (what.empty() || containsNoCase(titleText(p.chats[i]), what)) view.push_back(i);
+            sortView(view, [&](size_t i) { return p.chats[i].size; });
 
-            std::vector<Row> rows;
-            for (size_t i = cur.top; i < p.chats.size() && rows.size() < pageSize(); ++i) {
-                const auto& c = p.chats[i];
-                const bool open = active_.contains(c.id);
-                rows.push_back({std::string(marked.contains(c.id) ? " [x] " : " [ ] ")
-                                    + (open ? "* " : "  ") + formatTime(c.time) + "  "
-                                    + formatSize(c.size) + "  " + oneLine(c.title, 300),
-                                i == cur.pos ? kCursor : open ? kDim : kPlain});
+            if (typing) {
+                setHints({{"Enter", tr("готово", "done")}, {"Esc", tr("сбросить", "clear")}});
+                status_ = std::string(tr("Поиск: ", "Search: ")) + what + "█";
+            } else {
+                setHints({{"Enter", tr("читать", "read")},
+                          {tr("Пробел", "Space"), tr("отметить", "mark")},
+                          {"A", tr("все", "all")},
+                          {"D", tr("удалить", "delete")},
+                          {"/", tr("поиск", "search")},
+                          {"S", tr("сортировка: ", "sort: ") + sortName()},
+                          {"L", tr("English", "Русский")},
+                          {"Esc", tr("назад", "back")},
+                          {"Q", tr("выход", "quit")}});
             }
-            std::string title = oneLine(p.name, 300) + "   чатов: " + std::to_string(p.chats.size());
-            if (!marked.empty()) title += ", отмечено: " + std::to_string(marked.size());
-            draw(title, rows,
-                 "Enter: читать  Пробел: отметить  A: все  D: удалить  Esc: назад  Q: выход  (*: открыт)");
+            cur.clamp(view.size(), pageSize());
 
-            const WORD key = con_.readKey();
+            Frame f;
+            f.title = "Claude Cleaner  ›  " + oneLine(p.name, 300);
+            if (!what.empty() && !typing) f.title += "  ›  \"" + oneLine(what, 40) + "\"";
+            if (!marked.empty())
+                f.right = tr("отмечено: ", "marked: ") + std::to_string(marked.size()) + "  ·  ";
+            f.right += tr("чатов: ", "chats: ") + std::to_string(view.size()) + "  ·  "
+                     + formatSize(p.size);
+            f.columns.spans = {{"       " + padRight(tr("Изменён", "Changed"), 16)
+                                    + padLeft(tr("Размер", "Size"), 11) + "   "
+                                    + tr("Название", "Title"),
+                                kDim}};
+            f.top = cur.top;
+            f.total = view.size();
+            for (size_t i = cur.top; i < view.size() && f.body.size() < pageSize(); ++i) {
+                const auto& c = p.chats[view[i]];
+                const bool mark = marked.contains(c.id);
+                f.body.push_back({{{mark ? " [x] " : " [ ] ", mark ? kAccent : kDim},
+                                   {active_.contains(c.id) ? "● " : "  ", kGreen},
+                                   {formatTime(c.time), kDim},
+                                   {padLeft(formatSize(c.size), 11), kDim},
+                                   {"   " + titleText(c)}},
+                                  i == cur.pos ? kSelected : kNoBack});
+            }
+            if (view.empty()) f.body = {{{{tr("  Ничего не найдено", "  Nothing found"), kDim}}}};
+            draw(f);
+
+            const Key pressed = con_.readKey();
+            const WORD key = pressed.code;
             if (key == 0) continue;
             status_.clear();
-            if (cur.move(key, p.chats.size(), pageSize())) continue;
+            if (cur.move(key, view.size(), pageSize())) continue;
 
-            const Session& here = p.chats[cur.pos];
+            if (typing) {
+                if (key == VK_RETURN) typing = false;
+                else if (key == VK_ESCAPE) {
+                    typing = false;
+                    filter.clear();
+                } else if (key == VK_BACK) {
+                    if (!filter.empty()) filter.pop_back();
+                } else if (pressed.ch >= L' ' && filter.size() < 100) {
+                    filter += pressed.ch;
+                    cur = {};
+                }
+                continue;
+            }
+
             if (key == 'Q') throw Quit{};
+            if (key == VK_ESCAPE && !filter.empty()) {
+                filter.clear();
+                continue;
+            }
             if (key == VK_ESCAPE || key == VK_BACK || key == VK_LEFT) return;
-            if (key == VK_SPACE) {
-                if (!marked.erase(here.id)) marked.insert(here.id);
-                cur.move(VK_DOWN, p.chats.size(), pageSize());
-            } else if (key == 'A') {
-                const bool all = marked.size() == p.chats.size();
-                marked.clear();
-                if (!all)
-                    for (const auto& c : p.chats) marked.insert(c.id);
-            } else if (key == VK_RETURN || key == VK_RIGHT) {
-                if (chatScreen(here)) deleteChats(p, {here.id});
-            } else if (key == 'D' || key == VK_DELETE) {
-                deleteChats(p, marked.empty() ? std::set{here.id} : marked);
+            if (key == VK_OEM_2 || key == VK_DIVIDE || key == 'F') typing = true;
+            if (key == 'L') switchLang();
+            if (key == 'S') {
+                nextSort();
+                cur = {};
+            }
+            if ((key == 'D' || key == VK_DELETE) && !marked.empty()) deleteChats(p, marked);
+            else if (!view.empty()) {
+                const Session& here = p.chats[view[cur.pos]];
+                if (key == VK_SPACE) {
+                    if (!marked.erase(here.id)) marked.insert(here.id);
+                    cur.move(VK_DOWN, view.size(), pageSize());
+                } else if (key == 'A') {
+                    const bool all = std::all_of(view.begin(), view.end(), [&](size_t i) {
+                        return marked.contains(p.chats[i].id);
+                    });
+                    for (size_t i : view)
+                        if (all) marked.erase(p.chats[i].id);
+                        else marked.insert(p.chats[i].id);
+                } else if (key == VK_RETURN || key == VK_RIGHT) {
+                    if (chatScreen(here)) deleteChats(p, {here.id});
+                } else if (key == 'D' || key == VK_DELETE) {
+                    deleteChats(p, {here.id});
+                }
             }
             std::erase_if(marked, [&](const std::string& id) {
                 return std::none_of(p.chats.begin(), p.chats.end(),
@@ -314,10 +525,10 @@ private:
 
     void deleteChats(Project& p, const std::set<std::string>& ids) {
         if (!confirm(p, ids)) {
-            status_ = "Отменено";
+            status_ = tr("Отменено", "Cancelled");
             return;
         }
-        draw("Удаление", {{"Удаляю..."}}, "");
+        drawBusy(tr("Удаление", "Deleting"), tr("Удаляю...", "Deleting..."));
         size_t deleted = 0, failed = 0;
         std::string error;
         std::erase_if(p.chats, [&](const Session& s) {
@@ -332,31 +543,40 @@ private:
                 return false;
             }
         });
+        p.sum();
         refreshActive();
-        status_ = "Удалено: " + std::to_string(deleted);
-        if (failed) status_ += ", не удалено: " + std::to_string(failed) + " (" + error + ")";
+        status_ = tr("Удалено: ", "Deleted: ") + std::to_string(deleted);
+        if (failed)
+            status_ += tr(", не удалено: ", ", not deleted: ") + std::to_string(failed) + " ("
+                     + error + ")";
     }
 
     bool confirm(const Project& p, const std::set<std::string>& ids) {
         con_.dropPendingKeys();
         while (true) {
-            con_.updateSize();
-            std::vector<Row> rows;
+            setHints({{"Y", tr("удалить", "delete")},
+                      {tr("любая другая клавиша", "any other key"), tr("отмена", "cancel")}});
+            Frame f;
+            f.back = kDanger;
+            f.title = tr("Удалить безвозвратно, чатов: ", "Delete permanently, chats: ")
+                    + std::to_string(ids.size()) + "?";
             size_t shown = 0;
             for (const auto& c : p.chats) {
                 if (!ids.contains(c.id)) continue;
-                if (rows.size() + 1 >= pageSize() && ids.size() > shown + 1) {
-                    rows.push_back({"  ... и ещё " + std::to_string(ids.size() - shown), kDim});
+                if (f.body.size() + 1 >= pageSize() && ids.size() > shown + 1) {
+                    f.body.push_back({{{tr("  ... и ещё ", "  ... and more: ")
+                                            + std::to_string(ids.size() - shown),
+                                        kDim}}});
                     break;
                 }
-                rows.push_back({"  " + formatTime(c.time) + "  " + oneLine(c.title, 300)});
+                f.body.push_back({{{"  " + formatTime(c.time), kDim},
+                                   {padLeft(formatSize(c.size), 11), kDim},
+                                   {"   " + titleText(c)}}});
                 ++shown;
             }
-            status_ = "Удалить безвозвратно, чатов: " + std::to_string(ids.size()) + "?";
-            draw("Подтверждение", rows, "Y: удалить   любая другая клавиша: отмена");
-            const WORD key = con_.readKey();
+            draw(f);
+            const WORD key = con_.readKey().code;
             if (key == 0) continue;
-            status_.clear();
             return key == 'Y';
         }
     }
@@ -368,25 +588,28 @@ private:
         for (const auto& m : chat) {
             const int who = m.role == Role::User ? 0 : m.role == Role::Note ? 2 : 1;
             if (who != speaker) {
-                if (!rows.empty()) rows.push_back({""});
+                if (!rows.empty()) rows.push_back({});
                 if (who != 2)
-                    rows.push_back({(who == 0 ? "Вы  " : "Claude  ") + formatIso(m.time),
-                                    who == 0 ? kUser : kClaude});
+                    rows.push_back({{{who == 0 ? tr(" Вы", " You") : " Claude",
+                                      who == 0 ? kGreen : kAccent},
+                                     {"  " + formatIso(m.time), kDim}}});
                 speaker = who;
             } else if (m.role != Role::Tool) {
-                rows.push_back({""});
+                rows.push_back({});
             }
             const bool dim = m.role == Role::Tool || m.role == Role::Note;
             const std::string prefix = m.role == Role::Tool ? "> " : "";
-            for (const auto& line : wrap(prefix + sanitize(m.text), width - 2))
-                rows.push_back({"  " + line, dim ? kDim : kPlain});
+            for (const auto& line : wrap(prefix + sanitize(m.text), width - 3))
+                rows.push_back({{{" │ ", who == 0 ? kGreen : who == 1 ? kAccent : kDim},
+                                 {line, dim ? kDim : kPlain}}});
         }
-        if (rows.empty()) rows.push_back({"  В чате нет сообщений", kDim});
+        if (rows.empty())
+            rows.push_back({{{tr("  В чате нет сообщений", "  The chat has no messages"), kDim}}});
         return rows;
     }
 
     bool chatScreen(const Session& s) {
-        draw(oneLine(s.title, 300), {{"Загрузка..."}}, "");
+        drawBusy(titleText(s), tr("Загрузка...", "Loading..."));
         std::vector<Message> chat;
         try {
             chat = loadChat(s.file);
@@ -399,7 +622,10 @@ private:
         int laidOut = 0;
         size_t top = 0;
         while (true) {
-            con_.updateSize();
+            setHints({{"↑ ↓ PgUp PgDn Home End", tr("листать", "scroll")},
+                      {"D", tr("удалить", "delete")},
+                      {"Esc", tr("назад", "back")},
+                      {"Q", tr("выход", "quit")}});
             if (laidOut != con_.width) {
                 rows = layout(chat, static_cast<size_t>(con_.width) - 1);
                 laidOut = con_.width;
@@ -408,14 +634,16 @@ private:
             const size_t maxTop = rows.size() > page ? rows.size() - page : 0;
             top = std::min(top, maxTop);
 
+            Frame f;
+            f.title = titleText(s);
+            f.right = std::to_string(maxTop ? top * 100 / maxTop : 100) + "%";
+            f.top = top;
+            f.total = rows.size();
             const auto from = rows.begin() + static_cast<std::ptrdiff_t>(top);
-            const auto count = static_cast<std::ptrdiff_t>(std::min(page, rows.size() - top));
-            const size_t percent = maxTop ? top * 100 / maxTop : 100;
-            draw(oneLine(s.title, 300), {from, from + count},
-                 "Стрелки, PgUp/PgDn, Home/End: листать  D: удалить  Esc: назад  Q: выход   "
-                     + std::to_string(percent) + "%");
+            f.body.assign(from, from + static_cast<std::ptrdiff_t>(std::min(page, rows.size() - top)));
+            draw(f);
 
-            const WORD key = con_.readKey();
+            const WORD key = con_.readKey().code;
             switch (key) {
                 case VK_UP: top -= top > 0; break;
                 case VK_DOWN: ++top; break;
@@ -434,8 +662,10 @@ private:
     fs::path claude_;
     Console con_;
     std::vector<Project> projects_;
+    std::vector<Row> hints_{1};
     std::set<std::string> active_;
     std::string status_;
+    Sort sort_ = Sort::Date;
 };
 
 }

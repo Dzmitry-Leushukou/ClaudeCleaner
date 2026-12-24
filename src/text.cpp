@@ -2,6 +2,11 @@
 
 #include <algorithm>
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 static constexpr char32_t kBad = 0xFFFD;
 
 static char32_t decode(std::string_view s, size_t& i) {
@@ -62,8 +67,9 @@ std::string oneLine(std::string_view text, size_t maxChars) {
     return s;
 }
 
-std::string fit(std::string_view s, size_t width) {
-    size_t used = 0, i = 0;
+std::string_view clip(std::string_view s, size_t width, size_t& used) {
+    size_t i = 0;
+    used = 0;
     while (i < s.size()) {
         size_t next = i;
         const size_t w = charWidth(decode(s, next));
@@ -71,7 +77,39 @@ std::string fit(std::string_view s, size_t width) {
         used += w;
         i = next;
     }
-    return std::string(s.substr(0, i)) + std::string(width - used, ' ');
+    return s.substr(0, i);
+}
+
+static std::string padding(std::string_view s, size_t width) {
+    size_t used = 0;
+    clip(s, std::string_view::npos, used);
+    return std::string(width > used ? width - used : 0, ' ');
+}
+
+std::string padLeft(std::string_view s, size_t width) { return padding(s, width) + std::string(s); }
+std::string padRight(std::string_view s, size_t width) { return std::string(s) + padding(s, width); }
+
+std::wstring toWide(std::string_view s) {
+    const int size = static_cast<int>(s.size());
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), size, nullptr, 0);
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), size, w.data(), n);
+    return w;
+}
+
+std::string toUtf8(std::wstring_view s) {
+    const int size = static_cast<int>(s.size());
+    const int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), size, nullptr, 0, nullptr, nullptr);
+    std::string u(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s.data(), size, u.data(), n, nullptr, nullptr);
+    return u;
+}
+
+bool containsNoCase(std::string_view text, std::string_view what) {
+    std::wstring a = toWide(text), b = toWide(what);
+    CharLowerBuffW(a.data(), static_cast<DWORD>(a.size()));
+    CharLowerBuffW(b.data(), static_cast<DWORD>(b.size()));
+    return a.find(b) != std::wstring::npos;
 }
 
 std::vector<std::string> wrap(std::string_view s, size_t width) {
