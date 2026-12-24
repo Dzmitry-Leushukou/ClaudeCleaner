@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <ctime>
+#include <iterator>
 #include <stdexcept>
 #include <utility>
 
@@ -295,11 +296,6 @@ private:
         }
     }
 
-    void switchLang() {
-        if (!setLang(lang() == Lang::Ru ? Lang::En : Lang::Ru))
-            status_ = tr("Не удалось сохранить язык", "Cannot save the language");
-    }
-
     void nextSort() {
         sort_ = sort_ == Sort::Date ? Sort::Cost : sort_ == Sort::Cost ? Sort::Size : Sort::Date;
     }
@@ -333,7 +329,7 @@ private:
             setHints({{"Enter", tr("открыть", "open")},
                       {"S", tr("сортировка: ", "sort: ") + sortName()},
                       {"R", tr("обновить", "reload")},
-                      {"L", tr("English", "Русский")},
+                      {"O", tr("настройки", "settings")},
                       {"Q", tr("выход", "quit")}});
             cur.clamp(view.size(), pageSize());
 
@@ -375,7 +371,7 @@ private:
             if (cur.move(code, view.size(), pageSize())) continue;
             if (code == 'Q' || code == key::Escape) return;
             if (code == 'R') load();
-            if (code == 'L') switchLang();
+            if (code == 'O') settingsScreen();
             if (code == 'S') {
                 nextSort();
                 cur = {};
@@ -414,7 +410,7 @@ private:
                           {"D", tr("удалить", "delete")},
                           {"/", tr("поиск", "search")},
                           {"S", tr("сортировка: ", "sort: ") + sortName()},
-                          {"L", tr("English", "Русский")},
+                          {"O", tr("настройки", "settings")},
                           {"Esc", tr("назад", "back")},
                           {"Q", tr("выход", "quit")}});
             }
@@ -476,7 +472,7 @@ private:
             }
             if (code == key::Escape || code == key::Backspace || code == key::Left) return;
             if (code == key::Slash || code == 'F') typing = true;
-            if (code == 'L') switchLang();
+            if (code == 'O') settingsScreen();
             if (code == 'S') {
                 nextSort();
                 cur = {};
@@ -509,12 +505,46 @@ private:
         }
     }
 
+    void settingsScreen() {
+        static constexpr struct {
+            Lang value;
+            const char* name;
+        } kLanguages[] = {{Lang::En, "English"}, {Lang::Ru, "Русский"}};
+        constexpr size_t kCount = std::size(kLanguages);
+
+        Cursor cur;
+        while (cur.pos + 1 < kCount && kLanguages[cur.pos].value != lang()) ++cur.pos;
+        while (true) {
+            setHints({{"↑ ↓", tr("выбор", "select")},
+                      {"Enter", tr("применить", "apply")},
+                      {"Esc", tr("назад", "back")},
+                      {"Q", tr("выход", "quit")}});
+            Frame f;
+            f.title = std::string("Claude Cleaner  ›  ") + tr("Настройки", "Settings");
+            f.columns.spans = {{std::string(" ") + tr("Язык", "Language"), kDim}};
+            for (size_t i = 0; i < kCount; ++i)
+                f.body.push_back({{{kLanguages[i].value == lang() ? "  ● " : "    ", kGreen},
+                                   {kLanguages[i].name}},
+                                  i == cur.pos ? kSelected : kNoBack});
+            draw(f);
+
+            const int code = con_.readKey().code;
+            if (code == key::Resize) continue;
+            status_.clear();
+            if (cur.move(code, kCount, pageSize())) continue;
+            if (code == 'Q') throw Quit{};
+            if (code == key::Escape || code == key::Backspace || code == key::Left || code == 'O')
+                return;
+            if ((code == key::Enter || code == key::Space) && !setLang(kLanguages[cur.pos].value))
+                status_ = tr("Не удалось сохранить язык", "Cannot save the language");
+        }
+    }
+
     void infoScreen(const Session& s) {
         size_t top = 0;
         while (true) {
             setHints({{"↑ ↓", tr("листать", "scroll")},
                       {"Esc", tr("назад", "back")},
-                      {"L", tr("English", "Русский")},
                       {"Q", tr("выход", "quit")}});
             Frame f;
             f.title = titleText(s);
@@ -578,7 +608,6 @@ private:
 
             const int code = con_.readKey().code;
             if (code == 'Q') throw Quit{};
-            if (code == 'L') switchLang();
             if (code == key::Up) top -= top > 0;
             if (code == key::Down) ++top;
             if (code == key::Escape || code == key::Backspace || code == key::Left || code == key::Enter
@@ -718,7 +747,6 @@ private:
                 case key::End: top = maxTop; break;
                 case 'I':
                     infoScreen(s);
-                    laidOut = 0;
                     break;
                 case 'D': case key::Delete: return true;
                 case key::Escape: case key::Backspace: case key::Left: return false;

@@ -39,7 +39,7 @@ Tested on Windows 11 (g++) and Debian (gcc, clang). Nobody has built it on macOS
 
 `claude-cleaner` with no arguments opens the project list. `Enter` opens a project, then a chat. `Esc` goes back, `Q` quits.
 
-The interface is in English. Press `L` for Russian, it remembers the choice.
+The interface is in English. For Russian, press `O` to open settings.
 
 | In the chat list | |
 |---|---|
@@ -49,7 +49,7 @@ The interface is in English. Press `L` for Russian, it remembers the choice.
 | `I` | cost and tokens by model |
 | `/` | search by title |
 | `S` | sort by date, cost or size |
-| `L` | Russian / English |
+| `O` | settings: language |
 
 ## Commands
 

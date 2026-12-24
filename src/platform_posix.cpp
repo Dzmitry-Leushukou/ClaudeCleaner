@@ -179,7 +179,7 @@ static int textCode(const std::string& text) {
         const char* upper;
         char latin;
     } kRussian[] = {{"й", "Й", 'Q'}, {"ф", "Ф", 'A'}, {"ы", "Ы", 'S'}, {"в", "В", 'D'},
-                    {"а", "А", 'F'}, {"к", "К", 'R'}, {"ш", "Ш", 'I'}, {"д", "Д", 'L'},
+                    {"а", "А", 'F'}, {"к", "К", 'R'}, {"ш", "Ш", 'I'}, {"щ", "Щ", 'O'},
                     {"н", "Н", 'Y'}};
     for (const auto& k : kRussian)
         if (text == k.lower || text == k.upper) return k.latin;
