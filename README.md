@@ -1,59 +1,86 @@
-# claude-cleaner
+<h1 align="center">ClaudeCleaner</h1>
 
-[Русский](README.ru.md)
+<p align="center">Find, read and delete old Claude Code chats, right in the terminal.<br>Windows, Linux and macOS.</p>
 
-Deletes old Claude Code chats. Runs in the terminal on Windows, Linux and macOS.
+<p align="center"><img src="docs/en/chats.png" width="820" alt="Chats of one project with date, size, cost and title"></p>
 
-Chats are stored in `~/.claude/projects` under names like `a9dfbe1c-8c64-425d-….jsonl`, so you can't tell which one is safe to delete without opening it. This program lists them by project with title, date, size and cost. You can read a chat before deleting it.
+Claude Code keeps chats in `~/.claude/projects` under names like `a9dfbe1c-8c64-425d-….jsonl`, so you can't tell which one is safe to delete. ClaudeCleaner lists them by project with title, date, size and cost.
 
-```
- Claude Cleaner  ›  D:\Projects\shop            chats: 3  ·  21.4 MB  ·  $14.82
-       Changed                Size       Cost   Title
- [ ] ● 2026-12-24 14:27     4.7 MB      $3.10   Cart ignores the discount
- [x]   2026-12-23 18:26    13.4 MB     $10.86   Move to the new database
- [ ]   2026-12-21 09:12     3.3 MB      $0.86   Linter setup
-```
+## Screens
 
-## Building
+**Projects.** How many chats each one has, how much space they take and what they cost.
+
+<img src="docs/en/projects.png" width="820" alt="Project list">
+
+**Chat.** Read it before you delete it.
+
+<img src="docs/en/chat.png" width="820" alt="A chat opened for reading">
+
+**Cost.** Money and tokens by model.
+
+<img src="docs/en/cost.png" width="820" alt="Cost and tokens of one chat">
+
+## Install
 
 You need CMake 3.20 and a C++20 compiler.
 
-```
+**Linux and macOS**
+
+```sh
 cmake -S . -B build
 cmake --build build
 sudo cmake --install build
 ```
 
-On Windows with g++ from MSYS2:
+**Windows**, with g++ and Ninja from MSYS2
 
-```
+```sh
 cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=g++
 cmake --build build
 ```
 
 Then copy `build\claude-cleaner.exe` to any folder in your `PATH`.
 
-Tested on Windows 11 (g++) and Debian (gcc, clang). Nobody has built it on macOS or with MSVC yet.
+Tested on Windows 11 with g++. An earlier version was tested on Debian with gcc and clang. Nobody has built it on macOS or with MSVC yet.
 
 ## Keys
 
-`claude-cleaner` with no arguments opens the project list. `Enter` opens a project, then a chat. `Esc` goes back, `Q` quits.
+Run `claude-cleaner`.
 
-The interface is in English. For Russian, press `O` to open settings.
+| Key | Action |
+|:---:|---|
+| <kbd>Enter</kbd> | open a project or a chat |
+| <kbd>Esc</kbd> | go back |
+| <kbd>Space</kbd> | mark a chat |
+| <kbd>A</kbd> | mark all |
+| <kbd>D</kbd> | delete the marked chats, or the one under the cursor; in the project list, the whole project |
+| <kbd>I</kbd> | cost and tokens |
+| <kbd>F</kbd> | search by title |
+| <kbd>S</kbd> | sort by date, cost or size |
+| <kbd>R</kbd> | reload the project list |
+| <kbd>O</kbd> | settings: English or Russian interface |
+| <kbd>Q</kbd> | quit |
 
-| In the chat list | |
-|---|---|
-| `Space` | mark |
-| `A` | mark all |
-| `D` | delete the marked chats, or the one under the cursor |
-| `I` | cost and tokens by model |
-| `F` | search by title |
-| `S` | sort by date, cost or size |
-| `O` | settings |
+## What gets deleted
+
+> [!WARNING]
+> There is no trash. A deleted chat is gone.
+
+| | Chat | Project |
+|---|:---:|:---:|
+| Messages, subagents, tool output | deleted | deleted |
+| File snapshots used for rewinding | deleted | deleted |
+| Claude's `memory` of the project | kept | deleted |
+| Your code | kept | kept |
+| Prompts in `~/.claude/history.jsonl` | kept | kept |
+
+A chat that is open in Claude Code, marked with a green dot, can't be deleted. Neither can its project.
+
+To remove a chat's prompts from `history.jsonl` too, close Claude Code and delete the chat with `--history`. Do it in one go: once the chat is deleted, the program can't find it by id.
 
 ## Commands
 
-```
+```sh
 claude-cleaner list
 claude-cleaner delete <id>
 claude-cleaner delete <id> --history
@@ -62,26 +89,18 @@ claude-cleaner lang ru
 
 `--yes` deletes without asking.
 
-## What gets deleted
+## Where the cost comes from
 
-There is no trash. A deleted chat is gone.
+Claude Code writes it to the chat file at API prices. On a subscription this is not what you were charged.
 
-Along with the chat it removes the chat's folder with subagents and tool output, `file-history/<id>` and `session-env/<id>`. After that you can't rewind files to a state from that chat. The `memory` folder stays. A chat that is open in Claude Code (the dot in the list) can't be deleted.
+`-` means the cost isn't written yet. `≥` means some chats are missing from the total.
 
-`D` in the project list deletes the whole project: all its chats and Claude's `memory` of it. Your code is not touched. If one of the chats is open, nothing is deleted.
+## Good to know
 
-Claude Code also writes your prompts to a shared file, `~/.claude/history.jsonl`. Only `--history` removes them, and Claude Code has to be closed for that. Use it right away: once the chat is deleted, the program can't find it by id.
+- The Claude Code file format is undocumented. If titles or costs disappear after an update, that is the likely reason.
+- If `CLAUDE_CONFIG_DIR` is set, the program uses that folder instead of `~/.claude`. Handy for trying it on a copy first.
+- JSON is parsed by [nlohmann/json](https://github.com/nlohmann/json), bundled in `third_party`.
 
-## Cost
+## License
 
-It comes from the chat file, where Claude Code writes it at API prices. On a subscription this is not what you were charged. `-` means the cost isn't written yet. `≥` means some chats are missing from the total.
-
-## Other notes
-
-The Claude Code file format is undocumented. If titles or costs disappear after an update, that is the likely reason.
-
-If `CLAUDE_CONFIG_DIR` is set, the program uses that folder instead of `~/.claude`. Handy for trying it on a copy first.
-
-JSON is parsed by [nlohmann/json](https://github.com/nlohmann/json), bundled in `third_party`.
-
-Licensed under [MIT](LICENSE).
+[MIT](LICENSE)
