@@ -26,6 +26,7 @@ const char* const kPlain = "";
 const char* const kDim = "\x1b[38;5;245m";
 const char* const kAccent = "\x1b[1;38;5;173m";
 const char* const kGreen = "\x1b[1;38;5;71m";
+const char* const kMoney = "\x1b[38;5;179m";
 const char* const kWarn = "\x1b[1;38;5;179m";
 
 const char* const kNoBack = "\x1b[0m";
@@ -190,6 +191,54 @@ std::string formatSize(std::uintmax_t bytes) {
     return buf;
 }
 
+std::string formatTokens(std::uint64_t n) {
+    char buf[32];
+    if (n < 1000) return std::to_string(n);
+    if (n < 999950) std::snprintf(buf, sizeof buf, "%.1fK", static_cast<double>(n) / 1e3);
+    else std::snprintf(buf, sizeof buf, "%.1fM", static_cast<double>(n) / 1e6);
+    return buf;
+}
+
+std::string formatDuration(std::int64_t ms) {
+    const long long s = ms / 1000;
+    char buf[64];
+    if (s >= 3600)
+        std::snprintf(buf, sizeof buf, "%lld %s %lld %s", s / 3600, tr("ч", "h"),
+                      s % 3600 / 60, tr("мин", "min"));
+    else
+        std::snprintf(buf, sizeof buf, "%lld %s %lld %s", s / 60, tr("мин", "min"), s % 60,
+                      tr("с", "s"));
+    return buf;
+}
+
+struct Cost {
+    double usd = 0;
+    bool any = false;
+    bool complete = true;
+
+    void add(const Session& s) {
+        if (!s.usage) {
+            complete = false;
+            return;
+        }
+        usd += s.usage->cost;
+        any = true;
+        complete = complete && s.usage->complete;
+    }
+    std::string text() const {
+        if (!any) return "-";
+        char buf[32];
+        std::snprintf(buf, sizeof buf, "%s$%.2f", complete ? "" : "≥", usd);
+        return buf;
+    }
+};
+
+std::string costText(const Session& s) {
+    Cost c;
+    c.add(s);
+    return c.text();
+}
+
 std::string titleText(const Session& s) {
     return s.title.empty() ? tr("(без названия)", "(untitled)") : oneLine(s.title, 300);
 }
@@ -199,14 +248,19 @@ struct Project {
     std::string name;
     std::vector<Session> chats;
     std::uintmax_t size = 0;
+    Cost cost;
 
     void sum() {
         size = 0;
-        for (const auto& c : chats) size += c.size;
+        cost = {};
+        for (const auto& c : chats) {
+            size += c.size;
+            cost.add(c);
+        }
     }
 };
 
-enum class Sort { Date, Size };
+enum class Sort { Date, Cost, Size };
 
 class App {
 public:
@@ -307,7 +361,7 @@ private:
             auto it = std::find_if(projects_.begin(), projects_.end(),
                                    [&](const Project& p) { return p.folder == folder; });
             if (it == projects_.end()) {
-                projects_.push_back({folder, utf8(folder.filename()), {}, 0});
+                projects_.push_back({folder, utf8(folder.filename()), {}, 0, {}});
                 it = projects_.end() - 1;
             }
             if (it->chats.empty() && !s.cwd.empty()) it->name = s.cwd;
@@ -331,19 +385,23 @@ private:
     }
 
     void nextSort() {
-        sort_ = sort_ == Sort::Date ? Sort::Size : Sort::Date;
+        sort_ = sort_ == Sort::Date ? Sort::Cost : sort_ == Sort::Cost ? Sort::Size : Sort::Date;
     }
 
     std::string sortName() const {
         switch (sort_) {
+            case Sort::Cost: return tr("по цене", "by cost");
             case Sort::Size: return tr("по размеру", "by size");
             default: return tr("по дате", "by date");
         }
     }
 
-    template <class SizeOf>
-    void sortView(std::vector<size_t>& view, SizeOf sizeOf) const {
-        if (sort_ == Sort::Size)
+    template <class CostOf, class SizeOf>
+    void sortView(std::vector<size_t>& view, CostOf costOf, SizeOf sizeOf) const {
+        if (sort_ == Sort::Cost)
+            std::stable_sort(view.begin(), view.end(),
+                             [&](size_t a, size_t b) { return costOf(a) > costOf(b); });
+        else if (sort_ == Sort::Size)
             std::stable_sort(view.begin(), view.end(),
                              [&](size_t a, size_t b) { return sizeOf(a) > sizeOf(b); });
     }
@@ -353,7 +411,8 @@ private:
         while (true) {
             std::vector<size_t> view;
             for (size_t i = 0; i < projects_.size(); ++i) view.push_back(i);
-            sortView(view, [&](size_t i) { return projects_[i].size; });
+            sortView(view, [&](size_t i) { return projects_[i].cost.usd; },
+                     [&](size_t i) { return projects_[i].size; });
 
             setHints({{"Enter", tr("открыть", "open")},
                       {"S", tr("сортировка: ", "sort: ") + sortName()},
@@ -364,17 +423,20 @@ private:
 
             Frame f;
             f.title = std::string("Claude Cleaner  ›  ") + tr("Проекты", "Projects");
+            Cost cost;
             std::uintmax_t size = 0;
             size_t chats = 0;
             for (const auto& p : projects_) {
+                for (const auto& c : p.chats) cost.add(c);
                 size += p.size;
                 chats += p.chats.size();
             }
             f.right = tr("чатов: ", "chats: ") + std::to_string(chats) + "  ·  "
-                    + formatSize(size);
+                    + formatSize(size) + "  ·  " + cost.text();
             f.columns.spans = {{" " + padRight(tr("Последний чат", "Last chat"), 16)
                                     + padLeft(tr("Чатов", "Chats"), 8)
-                                    + padLeft(tr("Размер", "Size"), 11) + "   "
+                                    + padLeft(tr("Размер", "Size"), 11)
+                                    + padLeft(tr("Цена", "Cost"), 11) + "   "
                                     + tr("Папка", "Folder"),
                                 kDim}};
             f.top = cur.top;
@@ -384,6 +446,7 @@ private:
                 f.body.push_back({{{" " + formatTime(p.chats.front().time), kDim},
                                    {padLeft(std::to_string(p.chats.size()), 8)},
                                    {padLeft(formatSize(p.size), 11), kDim},
+                                   {padLeft(p.cost.text(), 11), kMoney},
                                    {"   " + oneLine(p.name, 300)}},
                                   i == cur.pos ? kSelected : kNoBack});
             }
@@ -421,13 +484,16 @@ private:
             std::vector<size_t> view;
             for (size_t i = 0; i < p.chats.size(); ++i)
                 if (what.empty() || containsNoCase(titleText(p.chats[i]), what)) view.push_back(i);
-            sortView(view, [&](size_t i) { return p.chats[i].size; });
+            sortView(view,
+                     [&](size_t i) { return p.chats[i].usage ? p.chats[i].usage->cost : -1.0; },
+                     [&](size_t i) { return p.chats[i].size; });
 
             if (typing) {
                 setHints({{"Enter", tr("готово", "done")}, {"Esc", tr("сбросить", "clear")}});
                 status_ = std::string(tr("Поиск: ", "Search: ")) + what + "█";
             } else {
                 setHints({{"Enter", tr("читать", "read")},
+                          {"I", tr("цена и токены", "cost and tokens")},
                           {tr("Пробел", "Space"), tr("отметить", "mark")},
                           {"A", tr("все", "all")},
                           {"D", tr("удалить", "delete")},
@@ -445,9 +511,10 @@ private:
             if (!marked.empty())
                 f.right = tr("отмечено: ", "marked: ") + std::to_string(marked.size()) + "  ·  ";
             f.right += tr("чатов: ", "chats: ") + std::to_string(view.size()) + "  ·  "
-                     + formatSize(p.size);
+                     + formatSize(p.size) + "  ·  " + p.cost.text();
             f.columns.spans = {{"       " + padRight(tr("Изменён", "Changed"), 16)
-                                    + padLeft(tr("Размер", "Size"), 11) + "   "
+                                    + padLeft(tr("Размер", "Size"), 11)
+                                    + padLeft(tr("Цена", "Cost"), 11) + "   "
                                     + tr("Название", "Title"),
                                 kDim}};
             f.top = cur.top;
@@ -459,6 +526,7 @@ private:
                                    {active_.contains(c.id) ? "● " : "  ", kGreen},
                                    {formatTime(c.time), kDim},
                                    {padLeft(formatSize(c.size), 11), kDim},
+                                   {padLeft(costText(c), 11), kMoney},
                                    {"   " + titleText(c)}},
                                   i == cur.pos ? kSelected : kNoBack});
             }
@@ -510,6 +578,8 @@ private:
                     for (size_t i : view)
                         if (all) marked.erase(p.chats[i].id);
                         else marked.insert(p.chats[i].id);
+                } else if (key == 'I') {
+                    infoScreen(here);
                 } else if (key == VK_RETURN || key == VK_RIGHT) {
                     if (chatScreen(here)) deleteChats(p, {here.id});
                 } else if (key == 'D' || key == VK_DELETE) {
@@ -520,6 +590,84 @@ private:
                 return std::none_of(p.chats.begin(), p.chats.end(),
                                     [&](const Session& s) { return s.id == id; });
             });
+        }
+    }
+
+    void infoScreen(const Session& s) {
+        size_t top = 0;
+        while (true) {
+            setHints({{"↑ ↓", tr("листать", "scroll")},
+                      {"Esc", tr("назад", "back")},
+                      {"L", tr("English", "Русский")},
+                      {"Q", tr("выход", "quit")}});
+            Frame f;
+            f.title = titleText(s);
+            f.right = costText(s);
+            const auto line = [&](const char* name, const std::string& value,
+                                  const char* style = kPlain) {
+                f.body.push_back({{{"  " + padRight(name, 20), kDim}, {value, style}}});
+            };
+            line(tr("Папка", "Folder"), oneLine(s.cwd, 300));
+            line("id", s.id);
+            line(tr("Изменён", "Changed"), formatTime(s.time));
+            line(tr("Размер", "Size"), formatSize(s.size));
+            f.body.push_back({});
+            if (!s.usage) {
+                f.body.push_back({{{tr("  Claude Code ещё не записал цену этого чата",
+                                       "  Claude Code has not saved the cost of this chat yet"),
+                                    kDim}}});
+            } else {
+                const Usage& u = *s.usage;
+                line(tr("Цена", "Cost"), costText(s), kMoney);
+                if (u.startMs > 0)
+                    line(tr("Начат", "Started"),
+                         formatTime(static_cast<std::time_t>(u.startMs / 1000)));
+                line(tr("Длительность", "Duration"), formatDuration(u.durationMs));
+                line(tr("Время API", "API time"), formatDuration(u.apiMs));
+                line(tr("Строки кода", "Code lines"),
+                     "+" + std::to_string(u.linesAdded) + " / -" + std::to_string(u.linesRemoved));
+                f.body.push_back({});
+                f.body.push_back({{{"  " + padRight(tr("Модель", "Model"), 28)
+                                        + padLeft(tr("Цена", "Cost"), 10)
+                                        + padLeft(tr("Вход", "Input"), 10)
+                                        + padLeft(tr("Выход", "Output"), 10)
+                                        + padLeft(tr("Из кэша", "Cache rd"), 10)
+                                        + padLeft(tr("В кэш", "Cache wr"), 10),
+                                    kDim}}});
+                for (const auto& m : u.models) {
+                    char cost[32];
+                    std::snprintf(cost, sizeof cost, "$%.2f", m.cost);
+                    f.body.push_back({{{"  " + padRight(oneLine(m.model, 24), 28)},
+                                       {padLeft(cost, 10), kMoney},
+                                       {padLeft(formatTokens(m.input), 10)
+                                        + padLeft(formatTokens(m.output), 10)
+                                        + padLeft(formatTokens(m.cacheRead), 10)
+                                        + padLeft(formatTokens(m.cacheWrite), 10)}}});
+                }
+                f.body.push_back({});
+                f.body.push_back({{{tr("  Цена по тарифам API, как её посчитал Claude Code.",
+                                       "  Cost at API prices, as calculated by Claude Code."),
+                                    kDim}}});
+                if (active_.contains(s.id))
+                    f.body.push_back({{{tr("  Чат открыт, цифры могут отставать.",
+                                           "  The chat is open, the numbers may lag behind."),
+                                        kDim}}});
+            }
+            const size_t page = pageSize();
+            f.total = f.body.size();
+            top = std::min(top, f.total > page ? f.total - page : 0);
+            f.top = top;
+            f.body.erase(f.body.begin(), f.body.begin() + static_cast<std::ptrdiff_t>(top));
+            draw(f);
+
+            const WORD key = con_.readKey().code;
+            if (key == 'Q') throw Quit{};
+            if (key == 'L') switchLang();
+            if (key == VK_UP) top -= top > 0;
+            if (key == VK_DOWN) ++top;
+            if (key == VK_ESCAPE || key == VK_BACK || key == VK_LEFT || key == VK_RETURN
+                || key == 'I')
+                return;
         }
     }
 
@@ -623,6 +771,7 @@ private:
         size_t top = 0;
         while (true) {
             setHints({{"↑ ↓ PgUp PgDn Home End", tr("листать", "scroll")},
+                      {"I", tr("цена и токены", "cost and tokens")},
                       {"D", tr("удалить", "delete")},
                       {"Esc", tr("назад", "back")},
                       {"Q", tr("выход", "quit")}});
@@ -636,7 +785,7 @@ private:
 
             Frame f;
             f.title = titleText(s);
-            f.right = std::to_string(maxTop ? top * 100 / maxTop : 100) + "%";
+            f.right = costText(s) + "  ·  " + std::to_string(maxTop ? top * 100 / maxTop : 100) + "%";
             f.top = top;
             f.total = rows.size();
             const auto from = rows.begin() + static_cast<std::ptrdiff_t>(top);
@@ -651,6 +800,10 @@ private:
                 case VK_NEXT: case VK_SPACE: top += page; break;
                 case VK_HOME: top = 0; break;
                 case VK_END: top = maxTop; break;
+                case 'I':
+                    infoScreen(s);
+                    laidOut = 0;
+                    break;
                 case 'D': case VK_DELETE: return true;
                 case VK_ESCAPE: case VK_BACK: case VK_LEFT: return false;
                 case 'Q': throw Quit{};

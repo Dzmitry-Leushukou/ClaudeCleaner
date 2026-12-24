@@ -1,3 +1,4 @@
+#include <cstdio>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -22,9 +23,19 @@ static std::string title(const Session& s) {
 static int cmdList(const fs::path& claude) {
     const auto sessions = loadSessions(claude);
     const auto active = activeSessions(claude);
-    for (const auto& s : sessions)
-        std::cout << (active.contains(s.id) ? "* " : "  ") << s.id << "  " << title(s) << '\n';
-    std::cout << tr("Всего: ", "Total: ") << sessions.size()
+    double total = 0;
+    for (const auto& s : sessions) {
+        char cost[32] = "-";
+        if (s.usage) {
+            std::snprintf(cost, sizeof cost, "$%.2f", s.usage->cost);
+            total += s.usage->cost;
+        }
+        std::cout << (active.contains(s.id) ? "* " : "  ") << s.id << "  " << padLeft(cost, 9)
+                  << "  " << title(s) << '\n';
+    }
+    char sum[32];
+    std::snprintf(sum, sizeof sum, "$%.2f", total);
+    std::cout << tr("Всего: ", "Total: ") << sessions.size() << ", " << sum
               << tr(" (* открыта сейчас)\n", " (* open now)\n");
     return 0;
 }

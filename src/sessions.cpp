@@ -44,6 +44,35 @@ static bool has(const std::string& line, std::string_view what) {
     return line.find(what) != std::string::npos;
 }
 
+template <class T>
+static T num(const json& r, const char* key) {
+    auto it = r.find(key);
+    return it != r.end() && it->is_number() ? it->get<T>() : T{};
+}
+
+static Usage readUsage(const json& r) {
+    Usage u;
+    u.cost = num<double>(r, "totalCostUSD");
+    u.complete = !isTrue(r, "hasUnknownModelCost");
+    u.startMs = num<std::int64_t>(r, "startTime");
+    u.durationMs = num<std::int64_t>(r, "totalDuration");
+    u.apiMs = num<std::int64_t>(r, "totalAPIDuration");
+    u.linesAdded = num<std::int64_t>(r, "totalLinesAdded");
+    u.linesRemoved = num<std::int64_t>(r, "totalLinesRemoved");
+    if (auto all = r.find("modelUsage"); all != r.end() && all->is_object())
+        for (const auto& [name, m] : all->items()) {
+            if (!m.is_object()) continue;
+            u.models.push_back({name, num<std::uint64_t>(m, "inputTokens"),
+                                num<std::uint64_t>(m, "outputTokens"),
+                                num<std::uint64_t>(m, "cacheReadInputTokens"),
+                                num<std::uint64_t>(m, "cacheCreationInputTokens"),
+                                num<double>(m, "costUSD")});
+        }
+    std::sort(u.models.begin(), u.models.end(),
+              [](const ModelUsage& a, const ModelUsage& b) { return a.cost > b.cost; });
+    return u;
+}
+
 static void readInfo(Session& s) {
     std::ifstream in(s.file, std::ios::binary);
     std::string line, custom, ai, last, first;
@@ -52,16 +81,18 @@ static void readInfo(Session& s) {
         const bool title = line.starts_with(R"({"type":"custom-title")")
                         || line.starts_with(R"({"type":"ai-title")")
                         || line.starts_with(R"({"type":"last-prompt")");
+        const bool cost = line.starts_with(R"({"type":"cost-state")");
         const bool user = !title && first.empty() && has(line, R"("type":"user")");
         const bool cwd = s.cwd.empty() && has(line, R"("cwd":")");
-        if (!title && !user && !cwd) continue;
+        if (!title && !cost && !user && !cwd) continue;
 
         const json r = json::parse(line, nullptr, false);
         if (!r.is_object()) continue;
         if (cwd) s.cwd = str(r, "cwd");
 
         const std::string type = str(r, "type");
-        if (type == "custom-title") custom = str(r, "customTitle");
+        if (type == "cost-state") s.usage = readUsage(r);
+        else if (type == "custom-title") custom = str(r, "customTitle");
         else if (type == "ai-title") ai = str(r, "aiTitle");
         else if (type == "last-prompt") {
             if (auto t = str(r, "lastPrompt"); !t.empty()) last = std::move(t);
